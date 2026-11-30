@@ -302,6 +302,36 @@ function exercise($base, $prefix, $db, $suffix)
     $secondPosition = strpos($ordered, $secondTitle);
     check($firstPosition !== false && $secondPosition !== false && $firstPosition < $secondPosition,
         'Playlist did not keep song order');
+    $favoritePage = $path('listener/favorite.php');
+    $favorite = ['song_id' => $songId, 'saved' => '1', 'q' => 'Playlist', 'page' => 2,
+                 'csrf_token' => token($detail)];
+    $favoritesPage = $path('listener/favorites.php');
+    check($browser->request($favoritePage, array_replace($favorite, ['saved' => 'bad']))['status'] === 400,
+        'Invalid favorite state was accepted');
+    foreach (['1', '1', '0', '0', '1'] as $saved) {
+        $favorite['saved'] = $saved;
+        redirected($browser->request($favoritePage, $favorite), $path('listener/browse.php?q=Playlist&page=2'));
+        $body = $browser->request($favoritesPage . '?q=Playlist')['body'];
+        check(str_contains($body, 'data-title="' . $songTitle . '"') === ($saved === '1'),
+            'Favorite retry changed the requested state');
+    }
+    $suggest = $path('song_suggestions.php?scope=playlist&id=' . $playlistId . '&q=Second');
+    $items = json_decode($browser->request($suggest)['body'], true);
+    check(count($items) === 1 && (int) $items[0]['song_id'] === $secondSongId, 'Playlist suggestion missed its track');
+    check(count(json_decode($browser->request($path('song_suggestions.php?scope=browse&q=Catalog'))['body'], true)) === 8,
+        'Suggestions did not respect their limit');
+    $filtered = $browser->request($detailPage . '&q=Second')['body'];
+    check(str_contains($filtered, 'data-title="' . $secondTitle . '"')
+        && !str_contains($filtered, 'data-title="' . $songTitle . '"'), 'Playlist queue was not filtered');
+    foreach ([$favoritesPage . '?q=%25', $detailPage . '&q=%25'] as $filteredPage) {
+        $empty = $browser->request($filteredPage)['body'];
+        check(str_contains($empty, 'No songs match') && !str_contains($empty, 'data-title="'),
+            'Library search treated a literal percent as a wildcard');
+    }
+    foreach (['admin/songs.php', "admin/add_song.php?id=$songId", "admin/remove_song.php?id=$songId"] as $adminPage) {
+        check($browser->request($path($adminPage))['status'] === 403, 'Listener accessed catalog management');
+    }
+
     $rename = ['action' => 'rename', 'playlist_id' => $playlistId,
         'playlist_name' => '<script>Road Trip</script>', 'csrf_token' => token($detail)];
     redirected($browser->request($actionPage, $rename), $detailPage);
@@ -320,6 +350,69 @@ function exercise($base, $prefix, $db, $suffix)
     $admin = $browser->request($path('admin/index.php'));
     check($admin['status'] === 200 && str_contains($admin['body'], $data['email']) && str_contains($admin['body'], '&lt;script&gt;'), 'Admin directory or escaping failed');
     check($browser->request($path('test_db.php'))['status'] === 200, 'Admin database check failed');
+    check(str_contains($admin['body'], 'href="songs.php"'), 'Dashboard omitted catalog management');
+    $catalog = $path('admin/songs.php');
+    check(str_contains($browser->request($catalog . '?q=' . urlencode("Catalog $suffix item") . '&page=2')['body'],
+        "Catalog $suffix item 26"), 'Catalog pagination lost its search');
+    $createPage = $path('admin/add_song.php');
+    $fields = ['song_title' => "Uploaded track $suffix", 'artist_id' => $catalogArtist,
+               'minutes' => '2', 'seconds' => '5', 'csrf_token' => token($admin)];
+    $sample = dirname(__DIR__) . '/test_music/jonasblakewood-sport-opening-sport-opening-music-567331.mp3';
+    $upload = $browser->upload($createPage, $fields, ['audio_file' => [$sample, 'audio/mpeg', 'demo.mp3']]);
+    check($upload['status'] === 302, 'Valid audio upload failed');
+    $find = $db->prepare('SELECT * FROM songs WHERE song_title = ?');
+    $find->execute([$fields['song_title']]);
+    $track = $find->fetch(PDO::FETCH_ASSOC);
+    check($track && is_file(dirname(__DIR__) . '/' . $track['audio_file']), 'Uploaded track was not stored');
+    $trackId = (int) $track['song_id'];
+    $editPage = $createPage . '?id=' . $trackId;
+    $edit = $browser->request($editPage);
+    check(str_contains($edit['body'], 'Save changes') && preg_match('/name="revision" value="([a-f0-9]+)"/', $edit['body'], $revision),
+        'Edit form did not load saved metadata');
+    $fields['revision'] = $revision[1];
+    $fields['song_title'] = "Edited track $suffix";
+    $fields['release_date'] = '2025-02-30';
+    check(str_contains($browser->request($editPage, $fields)['body'], 'not a valid date'), 'Edit accepted impossible date');
+    $fields['release_date'] = '2024-02-29';
+    $fields['seconds'] = '15';
+    $fields['genre_id'] = $db->query("SELECT genre_id FROM genres WHERE genre_name='Rock'")->fetchColumn();
+    redirected($browser->request($editPage, $fields), $catalog);
+    check($browser->request($editPage, $fields)['status'] === 409, 'Stale edit was accepted');
+    $find->execute([$fields['song_title']]);
+    $updated = $find->fetch(PDO::FETCH_ASSOC);
+    check($updated && (int) $updated['song_duration'] === 135 && $updated['audio_file'] === $track['audio_file']
+        && $updated['release_date'] === $fields['release_date'], 'Edit lost audio or metadata');
+    check(str_contains($browser->request($catalog . '?q=Rock')['body'], $fields['song_title']), 'Genre search missed the edit');
+    $db->exec("INSERT INTO favorites (user_id, song_id) SELECT user_id, $trackId FROM playlists WHERE playlist_id=$playlistId");
+    $db->exec("INSERT INTO playlist_songs VALUES ($playlistId, $trackId, 3)");
+    $removePage = $path("admin/remove_song.php?id=$trackId");
+    $confirm = $browser->request($removePage);
+    check(str_contains($confirm['body'], $fields['song_title']), 'Removal confirmation omitted song title');
+    check($browser->request($removePage, ['confirm' => 'remove'])['status'] === 400, 'Removal accepted missing CSRF token');
+    $confirmed = ['confirm' => 'remove', 'csrf_token' => token($confirm)];
+    check($browser->request($removePage, ['csrf_token' => token($confirm)])['status'] === 400, 'Removal accepted missing confirmation');
+    // A failed delete must leave both the catalog row and the playable file intact.
+    $db->exec("CREATE TRIGGER reject_remove_test BEFORE DELETE ON songs
+               FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Test delete failure'");
+    $failed = $browser->request($removePage, $confirmed);
+    check(str_contains($failed['body'], 'Could not remove the song') && is_file(dirname(__DIR__) . '/' . $track['audio_file']),
+        'Failed removal lost the audio or omitted the error');
+    $db->exec('DROP TRIGGER reject_remove_test');
+
+    // Older data may contain two songs pointing to one file.
+    $catalogSong->execute(["Shared upload $suffix", $catalogArtist, $track['audio_file']]);
+    $sharedId = (int) $db->lastInsertId();
+    $sharedPage = $path("admin/remove_song.php?id=$sharedId");
+    redirected($browser->request($sharedPage, $confirmed), $catalog);
+    check(is_file(dirname(__DIR__) . '/' . $track['audio_file']), 'Removing one reference deleted shared audio');
+    redirected($browser->request($removePage, $confirmed), $catalog);
+    foreach (['songs', 'favorites', 'playlist_songs'] as $table) {
+        check((int) $db->query("SELECT COUNT(*) FROM $table WHERE song_id=$trackId")->fetchColumn() === 0,
+            "Removed song remained in $table");
+    }
+    check(!file_exists(dirname(__DIR__) . '/' . $track['audio_file']), 'Removed track left uploaded audio');
+    check($browser->request($removePage, $confirmed)['status'] === 404, 'Repeated removal did not report missing song');
+
     // Admin forms reject requests before inserting rows or saving uploads.
     $artistForm = $browser->request($path('admin/add_artist.php'));
     check($artistForm['status'] === 200, 'Add artist form failed');
@@ -401,6 +494,9 @@ function exercise($base, $prefix, $db, $suffix)
     $profile = $other->request($path('profile.php'));
     check(str_contains($profile['body'], $data['email']) && !str_contains($profile['body'], "listener$suffix@example.test"), 'Profile exposed another account');
 
+    check(!str_contains($other->request($favoritesPage . '?q=Playlist')['body'], 'data-title="'),
+        'Another listener saw private favorites in search');
+    check($other->request($suggest)['body'] === '[]', 'Another account saw private playlist suggestions');
     $otherList = $other->request($path('listener/playlists.php'));
     check(str_contains($otherList['body'], 'No playlists yet.'), 'Another listener saw a private playlist');
     check($other->request($detailPage)['status'] === 404, 'Another listener opened a private playlist');
@@ -420,7 +516,7 @@ function exercise($base, $prefix, $db, $suffix)
     $db->exec("DELETE ct FROM contacts ct LEFT JOIN users u ON u.contact_id=ct.contact_id WHERE u.user_id IS NULL");
     $db->exec("DELETE u FROM users u JOIN credentials c ON c.user_id=u.user_id WHERE c.username='other$suffix'");
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, playlists, upload cleanup, admin database check, roles, CSRF, logout, deleted accounts\n";
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, deleted accounts\n";
 }
 
 $root = dirname(__DIR__);

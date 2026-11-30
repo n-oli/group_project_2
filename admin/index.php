@@ -78,7 +78,10 @@ require dirname(__DIR__) . '/includes/header.php';
     <?php endforeach; ?>
 </div>
 
-<h2 class="h4 mb-3">Latest songs</h2>
+<div class="d-flex align-items-baseline justify-content-between mb-3">
+    <h2 class="h4">Latest songs</h2>
+    <a href="songs.php" class="btn btn-outline-secondary">Manage songs</a>
+</div>
 <?php if (!$recentSongs): ?>
     <div class="alert alert-info">No songs yet.</div>
 <?php else: ?>
