@@ -68,6 +68,9 @@ $q = song_search_term($_POST['q'] ?? '');
 if ($q !== '') {
     $params['q'] = $q;
 }
+if (filter_input(INPUT_POST, 'track', FILTER_VALIDATE_INT) === $songId) {
+    $params['track'] = $songId;
+}
 $page = filter_var($_POST['page'] ?? 1, FILTER_VALIDATE_INT);
 if ($target === 'browse' && $page > 1) {
     $params['page'] = $page;

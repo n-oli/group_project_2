@@ -5,8 +5,13 @@ function song_search_term($value): string
     return is_string($value) ? trim(mb_substr($value, 0, 100)) : '';
 }
 
-function song_search_condition(string $q, array &$params): string
+function song_search_condition(string $q, array &$params, bool $allowSelection = true): string
 {
+    $selected = $allowSelection ? filter_input(INPUT_GET, 'track', FILTER_VALIDATE_INT) : null;
+    if ($selected) {
+        $params[] = $selected;
+        return ' AND s.song_id = ?';
+    }
     if ($q === '') {
         return '';
     }

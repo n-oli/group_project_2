@@ -315,6 +315,11 @@ function exercise($base, $prefix, $db, $suffix)
         check(str_contains($body, 'data-title="' . $songTitle . '"') === ($saved === '1'),
             'Favorite retry changed the requested state');
     }
+    $suggest = $path('song_suggestions.php?scope=playlist&id=' . $playlistId . '&q=Second');
+    $items = json_decode($browser->request($suggest)['body'], true);
+    check(count($items) === 1 && (int) $items[0]['song_id'] === $secondSongId, 'Playlist suggestion missed its track');
+    check(count(json_decode($browser->request($path('song_suggestions.php?scope=browse&q=Catalog'))['body'], true)) === 8,
+        'Suggestions did not respect their limit');
     $filtered = $browser->request($detailPage . '&q=Second')['body'];
     check(str_contains($filtered, 'data-title="' . $secondTitle . '"')
         && !str_contains($filtered, 'data-title="' . $songTitle . '"'), 'Playlist queue was not filtered');
@@ -491,6 +496,7 @@ function exercise($base, $prefix, $db, $suffix)
 
     check(!str_contains($other->request($favoritesPage . '?q=Playlist')['body'], 'data-title="'),
         'Another listener saw private favorites in search');
+    check($other->request($suggest)['body'] === '[]', 'Another account saw private playlist suggestions');
     $otherList = $other->request($path('listener/playlists.php'));
     check(str_contains($otherList['body'], 'No playlists yet.'), 'Another listener saw a private playlist');
     check($other->request($detailPage)['status'] === 404, 'Another listener opened a private playlist');
@@ -510,7 +516,7 @@ function exercise($base, $prefix, $db, $suffix)
     $db->exec("DELETE ct FROM contacts ct LEFT JOIN users u ON u.contact_id=ct.contact_id WHERE u.user_id IS NULL");
     $db->exec("DELETE u FROM users u JOIN credentials c ON c.user_id=u.user_id WHERE c.username='other$suffix'");
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, deleted accounts\n";
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, deleted accounts\n";
 }
 
 $root = dirname(__DIR__);
