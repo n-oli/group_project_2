@@ -43,7 +43,30 @@ The dashboard layout, account information, and admin directory are adapted from
 Joshua Connor's CSC235 classroom login example. The application keeps Kofi's PDO
 queries, password hashing, registration transaction, and music-player schema.
 `csc235_login/` remains a separate reference and is not required to run the app.
-Password recovery and music playback are not implemented yet.
+Password recovery is not implemented yet.
+
+### Managing the catalog (admin)
+
+Admins have full create, read, update and delete for artists, albums and songs.
+Open the admin dashboard and click **Manage catalog (edit / delete)**, or go to
+`admin/manage.php`. It lists everything in three tabs (Songs, Albums, Artists).
+
+- **Add**: the green "Add" buttons open `admin/add_song.php`, `add_album.php`
+  and `add_artist.php`, as before.
+- **Edit**: each row's Edit button opens the same add form with `?id=` (for
+  example `admin/add_album.php?id=5`), already filled in. Saving updates the row.
+  For albums and artists, choosing a new cover or photo replaces the old one and
+  deletes the old file from `uploads/`; leaving the file field empty keeps it.
+  Editing a song changes its details and keeps its audio file.
+- **Delete albums and artists**: the Delete button asks for confirmation, then
+  posts to `admin/delete.php` (POST with a CSRF token only). To avoid losing data
+  by accident, an album that still has songs, or an artist who still has albums
+  or songs, cannot be deleted; the page explains what to remove first.
+- **Remove songs**: the Remove button opens `admin/remove_song.php`, which asks
+  for confirmation, removes the song from every playlist and favorites list, and
+  deletes its uploaded audio file. `admin/songs.php` searches the whole catalog.
+- An album that already has songs cannot be moved to a different artist.
+- After saving or deleting, `manage.php` shows a one-time message at the top.
 
 ### Optional Google sign-in
 
@@ -79,7 +102,11 @@ profile.php                "My account" page
 listener/index.php         Listener home page (the player will go here)
 listener/browse.php        Browse page to see the available music and play
 admin/index.php            Admin dashboard: counts, latest songs, all users
-admin/add_*.php            Admin forms to add an artist, album, or song
+admin/add_*.php            Admin forms to add an artist, album, or song; with ?id= they edit one
+admin/manage.php           Catalog manager: lists songs, albums, artists with Edit / Delete
+admin/delete.php           Deletes an album or artist (POST only, from manage.php)
+admin/songs.php            Search all songs, with Edit and Remove links
+admin/remove_song.php      Confirms and removes one song and its audio file
 includes/app.php           Helpers: app_url(), escape(), redirect_to(), CSRF
 includes/auth.php          current_user() and require_user('role')
 includes/db.php            Database connection ($pdo)
@@ -87,11 +114,11 @@ includes/player.php        Playback engine for the music at the bottom of the br
 includes/header.php        Top of every page (Bootstrap + navbar)
 includes/footer.php        Bottom of every page
 includes/errors.php        Red box listing a form's $errors
-includes/upload.php        save_image(), save_music() function for music upload, photos and covers
+includes/upload.php        save_image(), save_audio() for uploads; delete_upload() removes old files
 assets/style.css           Small custom styles on top of Bootstrap
 assets/player.js           JavaScript to control the browser playback engine and handle the event from the player.php
 sql/schema.sql             Creates the database
-tests/auth_flow.php        Automatic test of the login system
+tests/auth_flow.php        Automatic test of login, playlists, uploads and admin edit/delete
 ```
 
 The pattern every new page should follow:

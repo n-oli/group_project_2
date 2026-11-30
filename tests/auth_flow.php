@@ -305,6 +305,9 @@ function exercise($base, $prefix, $db, $suffix)
     // 4. A listener cannot see the admin dashboard (403, and no user table leaks).
     $denied = $browser->request($path('admin/index.php'));
     check($denied['status'] === 403 && !str_contains($denied['body'], 'Account directory'), 'Listener could view administrator data');
+    check($browser->request($path('admin/manage.php'))['status'] === 403, 'Listener could open the catalog manager');
+    check($browser->request($path('admin/delete.php'), ['type' => 'artist', 'id' => '1'])['status'] === 403,
+        'Listener could reach the delete endpoint');
     $profile = $browser->request($path('profile.php'));
     check(str_contains($profile['body'], $data['email']) && str_contains($profile['body'], '06515')
         && str_contains($profile['body'], '203-555-0100'), 'Profile details were not preserved');
@@ -534,6 +537,74 @@ function exercise($base, $prefix, $db, $suffix)
     } finally {
         unlink($imageFile);
     }
+
+    // 5b. Album and artist edit/delete (admin/manage.php, add_album.php?id=, add_artist.php?id=,
+    // admin/delete.php). Songs have their own pages (admin/songs.php, remove_song.php), checked above.
+    $crudAlbumPage = $path('admin/add_album.php');
+    $crudAlbum = "CRUD test album $suffix";
+    $crudAdd = $browser->request($crudAlbumPage,
+        ['album_name' => $crudAlbum, 'artist_id' => $catalogArtist, 'csrf_token' => token($browser->request($crudAlbumPage))]);
+    check($crudAdd['status'] === 302, 'Could not add an album for the edit and delete checks');
+    $crudFindAlbum = $db->prepare('SELECT album_id, total_tracks FROM albums WHERE album_name = ?');
+    $crudFindAlbum->execute([$crudAlbum]);
+    $crudAlbumId = (int) $crudFindAlbum->fetchColumn();
+    check($crudAlbumId > 0, 'Added album is missing');
+
+    // Edit an album: the form opens filled in, and saving updates the row.
+    $crudEditPage = $path("admin/add_album.php?id=$crudAlbumId");
+    $crudEditForm = $browser->request($crudEditPage);
+    check($crudEditForm['status'] === 200 && str_contains($crudEditForm['body'], 'value="' . $crudAlbum . '"')
+        && str_contains($crudEditForm['body'], 'Save changes'), 'Edit album form was not filled in');
+    check($browser->request($path('admin/add_album.php?id=999999'))['status'] === 404, 'Editing a missing album did not return 404');
+    redirected($browser->request($crudEditPage, ['album_name' => "$crudAlbum renamed", 'artist_id' => $catalogArtist,
+        'total_tracks' => '7', 'csrf_token' => token($crudEditForm)]), $path('admin/manage.php?tab=albums'));
+    $crudFindAlbum->execute(["$crudAlbum renamed"]);
+    check((int) $crudFindAlbum->fetchColumn(1) === 7, 'Editing an album did not save the changes');
+    $crudManage = $browser->request($path('admin/manage.php?tab=albums'));
+    check($crudManage['status'] === 200 && str_contains($crudManage['body'], 'Saved &quot;' . $crudAlbum . ' renamed&quot;'),
+        'Catalog manager did not confirm the album edit');
+
+    // Edit an artist (one with no albums or songs, so it can be deleted at the end).
+    $crudArtistPage = $path('admin/add_artist.php');
+    $crudArtist = "CRUD test artist $suffix";
+    check($browser->request($crudArtistPage, ['artist_name' => $crudArtist,
+        'csrf_token' => token($browser->request($crudArtistPage))])['status'] === 302, 'Could not add an artist for the edit checks');
+    $crudFindArtist = $db->prepare('SELECT artist_id, bio FROM artists WHERE artist_name = ?');
+    $crudFindArtist->execute([$crudArtist]);
+    $crudArtistId = (int) $crudFindArtist->fetchColumn();
+    $crudArtistEdit = $path("admin/add_artist.php?id=$crudArtistId");
+    redirected($browser->request($crudArtistEdit, ['artist_name' => "$crudArtist renamed", 'bio' => 'Edited bio',
+        'csrf_token' => token($browser->request($crudArtistEdit))]), $path('admin/manage.php?tab=artists'));
+    $crudFindArtist->execute(["$crudArtist renamed"]);
+    check($crudFindArtist->fetchColumn(1) === 'Edited bio', 'Editing an artist did not save the changes');
+
+    // Delete: a missing token changes nothing; albums with songs and artists with
+    // albums or songs are protected; an empty album and an empty artist can be deleted.
+    $crudDelete = $path('admin/delete.php');
+    $crudToken = token($crudManage);
+    $crudCount = function ($table, $column, $id) use ($db) {
+        return (int) $db->query("SELECT COUNT(*) FROM $table WHERE $column = " . (int) $id)->fetchColumn();
+    };
+    $browser->request($crudDelete, ['type' => 'album', 'id' => (string) $crudAlbumId]);
+    check($crudCount('albums', 'album_id', $crudAlbumId) === 1, 'Delete accepted a missing CSRF token');
+    $crudSong = $db->prepare('INSERT INTO songs (song_title, artist_id, album_id, song_duration) VALUES (?, ?, ?, 60)');
+    $crudSong->execute(["CRUD album track $suffix", $catalogArtist, $crudAlbumId]);
+    $crudSongId = (int) $db->lastInsertId();
+    redirected($browser->request($crudDelete, ['type' => 'album', 'id' => (string) $crudAlbumId, 'csrf_token' => $crudToken]),
+        $path('admin/manage.php?tab=albums'));
+    check($crudCount('albums', 'album_id', $crudAlbumId) === 1, 'An album with songs was deleted');
+    check(str_contains($browser->request($path('admin/manage.php?tab=albums'))['body'], 'still has 1 song'),
+        'Blocked album delete did not explain why');
+    redirected($browser->request($crudDelete, ['type' => 'artist', 'id' => (string) $catalogArtist, 'csrf_token' => $crudToken]),
+        $path('admin/manage.php?tab=artists'));
+    check($crudCount('artists', 'artist_id', $catalogArtist) === 1, 'An artist with songs was deleted');
+    $db->exec('DELETE FROM songs WHERE song_id = ' . $crudSongId);
+    redirected($browser->request($crudDelete, ['type' => 'album', 'id' => (string) $crudAlbumId, 'csrf_token' => $crudToken]),
+        $path('admin/manage.php?tab=albums'));
+    check($crudCount('albums', 'album_id', $crudAlbumId) === 0, 'An empty album was not deleted');
+    redirected($browser->request($crudDelete, ['type' => 'artist', 'id' => (string) $crudArtistId, 'csrf_token' => $crudToken]),
+        $path('admin/manage.php?tab=artists'));
+    check($crudCount('artists', 'artist_id', $crudArtistId) === 0, 'An empty artist was not deleted');
     check($browser->request($path('listener/index.php'))['status'] === 403, 'Admin accessed listener-only page');
     check($browser->request($detailPage)['status'] === 403, 'Admin accessed a listener playlist');
     check($browser->request($actionPage, $removeSong)['status'] === 403, 'Admin changed a listener playlist');
@@ -612,7 +683,7 @@ function exercise($base, $prefix, $db, $suffix)
     $contact->execute([$data['email']]);
     check(!(int) $contact->fetchColumn(), 'Deleted account left contact details');
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, password reset, deleted accounts, admin access and library management\n";
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, album/artist edit and delete, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, password reset, deleted accounts, admin access and library management\n";
 }
 
 $root = dirname(__DIR__);

@@ -112,3 +112,18 @@ function save_audio(string $field, string $folder): ?string
     // finnaly returns path of file saved for database
     return "uploads/$folder/$name";
 }
+
+// Deletes a file that save_image() or save_audio() stored, e.g. "uploads/songs/3f9a1c0b7d2e4a51.mp3".
+// Used when a song, album or artist is deleted, or when its file is replaced.
+// Safety: only paths inside uploads/ are touched, so a strange value in the
+// database can never delete anything else. A file that is already gone is ignored.
+function delete_upload(?string $path): void
+{
+    if ($path === null || !str_starts_with($path, 'uploads/') || str_contains($path, '..')) {
+        return;
+    }
+    $file = __DIR__ . '/../' . $path;
+    if (is_file($file)) {
+        unlink($file);
+    }
+}
