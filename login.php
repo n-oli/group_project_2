@@ -59,6 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
     if ($account && in_array($account['role_type'], ['admin', 'listener'], true)
         && password_verify($password, $account['password_hash'])) {
         session_regenerate_id(true); // new session ID after login (prevents session fixation)
+        $_SESSION['credential_version'] = hash('sha256', $account['password_hash']);
+        unset($_SESSION['google_login_at']);
         $_SESSION['user_id']  = $account['user_id'];
         $_SESSION['username'] = $username;
 
@@ -88,6 +90,9 @@ require __DIR__ . '/includes/header.php';
                     <div class="alert alert-success" role="status">Account created. You can log in now.</div>
                 <?php endif; ?>
 
+                <?php if (isset($_GET['reset']) || isset($_GET['deleted'])): ?>
+                    <p class="alert alert-success"><?= isset($_GET['reset']) ? 'Password updated. Log in with your new password.' : 'Your account was deleted.' ?></p>
+                <?php endif; ?>
                 <?php if ($error): ?>
                     <div class="alert alert-danger" role="alert"><?= escape($error) ?></div>
                 <?php endif; ?>
@@ -111,6 +116,7 @@ require __DIR__ . '/includes/header.php';
                     </div>
                     <button type="submit" class="btn btn-success w-100">Log in</button>
                 </form>
+                <p class="mt-3"><a href="forgot_password.php">Forgot password?</a></p>
                 <?php if (google_oauth_config() !== null): ?>
                     <div class="text-center text-secondary my-3">or</div>
                     <a href="<?= escape(app_url('oauth/google_start.php')) ?>" class="btn btn-outline-secondary w-100">
