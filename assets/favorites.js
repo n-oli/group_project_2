@@ -21,6 +21,7 @@ document.addEventListener('submit', async function (event) {
         if (!response.ok) throw new Error('Request failed');
         const data = await response.json();
 
+        form.elements.saved.value = data.favorited ? '0' : '1';
         // Filled red heart = favorite, outline = not a favorite
         button.innerHTML = data.favorited
             ? '<i class="bi bi-heart-fill text-danger"></i>'
@@ -28,7 +29,7 @@ document.addEventListener('submit', async function (event) {
         button.setAttribute('aria-pressed', data.favorited ? 'true' : 'false');
         button.setAttribute('aria-label', data.favorited ? 'Remove from favorites' : 'Add to favorites');
     } catch (error) {
-        form.submit();
+        alert('Could not update favorites. Reload the page and try again.');
     } finally {
         button.disabled = false;
     }
