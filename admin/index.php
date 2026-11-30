@@ -38,14 +38,20 @@ $recentSongs = $pdo->query(
 )->fetchAll();
 
 // Every account, built from the four "people" tables.
-$users = $pdo->query(
+$query = $_GET['account'] ?? '';
+$query = is_string($query) ? trim(mb_substr($query, 0, 255)) : '';
+$usersQuery = $pdo->prepare(
     'SELECT u.user_id, ct.first_name, ct.last_name, ct.email, COALESCE(cr.username, "(Google)") AS username, r.role_type
      FROM users u
      JOIN contacts ct ON ct.contact_id = u.contact_id
      LEFT JOIN credentials cr ON cr.user_id = u.user_id
      JOIN roles r ON r.role_id = u.role_id
+     WHERE CONCAT_WS(" ", ct.first_name, ct.last_name, ct.email, cr.username) LIKE ?
+        OR u.user_id = ?
      ORDER BY u.user_id'
-)->fetchAll();
+);
+$usersQuery->execute(['%' . addcslashes($query, '\%_') . '%', filter_var($query, FILTER_VALIDATE_INT) ?: 0]);
+$users = $usersQuery->fetchAll();
 
 // One card per thing an admin can add
 $sections = [
@@ -107,12 +113,20 @@ require dirname(__DIR__) . '/includes/header.php';
 <?php endif; ?>
 
 <?php // Account directory. Admin-only information: do not copy this table to non-admin pages. ?>
-<h2 class="h4 mt-5 mb-3">All users <span class="badge text-bg-secondary"><?= count($users) ?></span></h2>
+<h2 id="accounts" class="h4 mt-5 mb-3">All users <span class="badge text-bg-secondary"><?= count($users) ?></span></h2>
+<p><a href="libraries.php">Search user libraries</a></p>
+<form method="get" action="#accounts" class="input-group mb-3" role="search">
+    <input class="form-control" type="search" name="account" value="<?= escape($query) ?>"
+           aria-label="Find account" placeholder="Find by name, username, email or ID">
+    <button class="btn btn-outline-secondary">Find account</button>
+    <?php if ($query !== ''): ?><a class="btn btn-link" href="index.php#accounts">Clear</a><?php endif; ?>
+</form>
+<?php if (!$users): ?><p>No matching accounts.</p><?php endif; ?>
 <div class="table-responsive" role="region" aria-label="Registered users" tabindex="0">
     <table class="table table-striped table-hover align-middle">
         <caption>Account directory &middot; visible to administrators</caption>
         <thead>
-            <tr><th scope="col">ID</th><th scope="col">First name</th><th scope="col">Last name</th><th scope="col">Email</th><th scope="col">Username</th><th scope="col">Role</th></tr>
+            <tr><th scope="col">ID</th><th scope="col">First name</th><th scope="col">Last name</th><th scope="col">Email</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Account</th></tr>
         </thead>
         <tbody>
             <?php foreach ($users as $account): ?>
@@ -123,6 +137,7 @@ require dirname(__DIR__) . '/includes/header.php';
                     <td><?= escape($account['email']) ?></td>
                     <td><?= escape($account['username']) ?></td>
                     <td><span class="badge text-bg-secondary"><?= escape($account['role_type']) ?></span></td>
+                    <td><a href="user.php?id=<?= (int) $account['user_id'] ?>">Manage</a></td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
