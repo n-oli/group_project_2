@@ -16,6 +16,7 @@ require __DIR__ . '/includes/header.php';
             <div class="card-body p-4">
                 <h1 class="h3 mb-4"><i class="bi bi-person-circle"></i> Your account information</h1>
                 <?php require __DIR__ . '/includes/profile_details.php'; ?>
+                <a class="text-danger" href="delete_account.php">Delete my account</a>
             </div>
         </div>
     </div>

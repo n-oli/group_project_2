@@ -351,6 +351,9 @@ function exercise($base, $prefix, $db, $suffix)
     check($admin['status'] === 200 && str_contains($admin['body'], $data['email']) && str_contains($admin['body'], '&lt;script&gt;'), 'Admin directory or escaping failed');
     check($browser->request($path('test_db.php'))['status'] === 200, 'Admin database check failed');
     check(str_contains($admin['body'], 'href="songs.php"'), 'Dashboard omitted catalog management');
+    $deleteAdmin = $path('delete_account.php');
+    $lastAdmin = $browser->request($deleteAdmin, ['csrf_token' => token($admin), 'confirm' => 'yes', 'password' => $data['password']]);
+    check(str_contains($lastAdmin['body'], 'Another administrator is required'), 'Last admin could delete their account');
     $catalog = $path('admin/songs.php');
     check(str_contains($browser->request($catalog . '?q=' . urlencode("Catalog $suffix item") . '&page=2')['body'],
         "Catalog $suffix item 26"), 'Catalog pagination lost its search');
@@ -512,11 +515,42 @@ function exercise($base, $prefix, $db, $suffix)
     check((int) $countSongs->fetchColumn() === 0, 'Deleting a playlist left membership rows');
     check($browser->request($detailPage)['status'] === 404, 'Deleted playlist still opened');
 
-    // Delete the second account while it is logged in: its session must stop working.
-    $db->exec("DELETE ct FROM contacts ct LEFT JOIN users u ON u.contact_id=ct.contact_id WHERE u.user_id IS NULL");
-    $db->exec("DELETE u FROM users u JOIN credentials c ON c.user_id=u.user_id WHERE c.username='other$suffix'");
+    $resetter = new Browser($base);
+    $rawToken = bin2hex(random_bytes(32));
+    $resetPage = $path('reset_password.php?token=' . $rawToken);
+    $insert = $db->prepare('INSERT INTO password_resets SELECT user_id, ?, NOW(), NOW() - INTERVAL 1 MINUTE
+        FROM credentials WHERE username=?');
+    $insert->execute([hash('sha256', $rawToken), $login['username']]);
+    check(str_contains($resetter->request($resetPage)['body'], 'Request another link'), 'Expired reset link accepted');
+    $db->prepare('UPDATE password_resets SET expires_at=NOW() + INTERVAL 30 MINUTE WHERE token_hash=?')
+        ->execute([hash('sha256', $rawToken)]);
+    $newPassword = 'Updated-password-235';
+    $reset = ['password' => $newPassword, 'confirm_password' => $newPassword, 'csrf_token' => token($resetter->request($resetPage))];
+    redirected($resetter->request($resetPage, $reset), $path('login.php?reset=1'));
+    check(str_contains($resetter->request($resetPage, $reset)['body'], 'Request another link'), 'Reset link worked twice');
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, deleted accounts\n";
+    $login['csrf_token'] = token($other->request($path('login.php')));
+    check(str_contains($other->request($path('login.php'), $login)['body'], 'Invalid username or password'), 'Old password still worked');
+    $login['password'] = $newPassword;
+    redirected($other->request($path('login.php'), $login), $path('listener/index.php'));
+    $deletePage = $path('delete_account.php');
+    $confirm = ['csrf_token' => token($other->request($deletePage)), 'password' => $newPassword, 'confirm' => 'yes'];
+    check(str_contains($other->request($deletePage, array_replace($confirm, ['password' => 'wrong']))['body'], 'did not match'),
+        'Account deletion accepted the wrong password');
+    $privatePlaylist = ['action' => 'create', 'playlist_name' => 'Delete with my account', 'csrf_token' => $confirm['csrf_token']];
+    check($other->request($actionPage, $privatePlaylist)['status'] === 302, 'Could not create private deletion fixture');
+    $owner = $db->prepare('SELECT user_id FROM credentials WHERE username=?');
+    $owner->execute([$login['username']]);
+    $ownerId = $owner->fetchColumn();
+    redirected($other->request($deletePage, $confirm), $path('login.php?deleted=1'));
+    $owned = $db->prepare('SELECT COUNT(*) FROM playlists WHERE user_id=?');
+    $owned->execute([$ownerId]);
+    check(!(int) $owned->fetchColumn(), 'Deleted account left a private playlist');
+    $contact = $db->prepare('SELECT COUNT(*) FROM contacts WHERE email=?');
+    $contact->execute([$data['email']]);
+    check(!(int) $contact->fetchColumn(), 'Deleted account left contact details');
+    redirected($other->request($path('profile.php')), $path('login.php'));
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, password reset, deleted accounts\n";
 }
 
 $root = dirname(__DIR__);

@@ -66,7 +66,7 @@ function social_login(PDO $pdo, string $provider, string $providerUserId, string
     }
 
     // 4. Log them in (same session keys login.php uses).
-    $stmt = $pdo->prepare('SELECT COALESCE(cr.username, ct.first_name) AS username, r.role_type
+    $stmt = $pdo->prepare('SELECT SHA2(cr.password_hash, 256) AS credential_version, COALESCE(cr.username, ct.first_name) AS username, r.role_type
                            FROM users u
                            JOIN contacts ct ON ct.contact_id = u.contact_id
                            JOIN roles r ON r.role_id = u.role_id
@@ -76,6 +76,8 @@ function social_login(PDO $pdo, string $provider, string $providerUserId, string
     $row = $stmt->fetch();
 
     session_regenerate_id(true);
+    $_SESSION['credential_version'] = $row['credential_version'];
+    $_SESSION['google_login_at'] = time();
     $_SESSION['user_id']  = (int) $userId;
     $_SESSION['username'] = $row['username'];
     $_SESSION['role']     = $row['role_type'];
