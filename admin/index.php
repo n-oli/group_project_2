@@ -60,6 +60,9 @@ require dirname(__DIR__) . '/includes/header.php';
 ?>
 <h1 class="h2 mb-1">Admin dashboard</h1>
 <p class="text-body-secondary mb-4">Welcome, <?= escape($user['first_name']) ?>!</p>
+<a class="btn btn-outline-secondary mb-4" href="<?= escape(app_url('admin/manage.php')) ?>">
+    <i class="bi bi-pencil-square"></i> Manage catalog (edit / delete)
+</a>
 
 <?php // Count cards: one per entry in $sections. ?>
 <div class="row g-3 mb-5">

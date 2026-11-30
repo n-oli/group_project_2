@@ -244,6 +244,9 @@ function exercise($base, $prefix, $db, $suffix)
     // 4. A listener cannot see the admin dashboard (403, and no user table leaks).
     $denied = $browser->request($path('admin/index.php'));
     check($denied['status'] === 403 && !str_contains($denied['body'], 'Account directory'), 'Listener could view administrator data');
+    check($browser->request($path('admin/manage.php'))['status'] === 403, 'Listener could open the catalog manager');
+    check($browser->request($path('admin/delete.php'), ['type' => 'artist', 'id' => '1'])['status'] === 403,
+        'Listener could reach the delete endpoint');
     $profile = $browser->request($path('profile.php'));
     check(str_contains($profile['body'], $data['email']) && str_contains($profile['body'], '06515')
         && str_contains($profile['body'], '203-555-0100'), 'Profile details were not preserved');
@@ -376,6 +379,56 @@ function exercise($base, $prefix, $db, $suffix)
     } finally {
         unlink($imageFile);
     }
+
+    // 5b. Catalog edit and delete (admin/manage.php, admin/add_song.php?id=, admin/delete.php).
+    // Add a real song with an audio file so we can edit it and then delete it.
+    $songPage = $path('admin/add_song.php');
+    $crudTitle = "CRUD test song $suffix";
+    $added = $browser->upload($songPage,
+        ['song_title' => $crudTitle, 'artist_id' => $catalogArtist, 'minutes' => '1', 'seconds' => '0',
+         'csrf_token' => token($browser->request($songPage))],
+        ['audio_file' => [dirname(__DIR__) . '/test_music/jonasblakewood-sport-opening-sport-opening-music-567331.mp3',
+            'audio/mpeg', 'crud.mp3']]);
+    check($added['status'] === 302, 'Could not add a song for the edit and delete checks');
+    $findSong = $db->prepare('SELECT song_id, song_title, song_duration, audio_file FROM songs WHERE song_title = ?');
+    $findSong->execute([$crudTitle]);
+    $song = $findSong->fetch(PDO::FETCH_ASSOC);
+    check($song && is_file(dirname(__DIR__) . '/' . $song['audio_file']), 'Added song or its audio file is missing');
+
+    // Edit: the form opens filled in; saving without a new file keeps the old file.
+    $editPage = $path('admin/add_song.php?id=' . $song['song_id']);
+    $editForm = $browser->request($editPage);
+    check($editForm['status'] === 200 && str_contains($editForm['body'], 'value="' . $crudTitle . '"')
+        && str_contains($editForm['body'], 'Save changes'), 'Edit song form was not filled in');
+    check($browser->request($path('admin/add_song.php?id=999999'))['status'] === 404, 'Editing a missing song did not return 404');
+    redirected($browser->request($editPage, ['song_title' => "$crudTitle renamed", 'artist_id' => $catalogArtist,
+        'minutes' => '2', 'seconds' => '5', 'csrf_token' => token($editForm)]), $path('admin/manage.php?tab=songs'));
+    $findSong->execute(["$crudTitle renamed"]);
+    $edited = $findSong->fetch(PDO::FETCH_ASSOC);
+    check($edited && (int) $edited['song_id'] === (int) $song['song_id'] && (int) $edited['song_duration'] === 125
+        && $edited['audio_file'] === $song['audio_file'], 'Editing a song did not update it or lost its audio file');
+    $manage = $browser->request($path('admin/manage.php?tab=songs'));
+    check($manage['status'] === 200 && str_contains($manage['body'], 'Saved &quot;' . $crudTitle . ' renamed&quot;'),
+        'Catalog manager did not confirm the edit');
+
+    // Delete: a missing token changes nothing; an artist who still has songs is protected;
+    // a real delete removes the song row and its audio file.
+    $deletePage = $path('admin/delete.php');
+    $songExists = fn() => (int) $db->query('SELECT COUNT(*) FROM songs WHERE song_id = ' . (int) $song['song_id'])->fetchColumn();
+    $browser->request($deletePage, ['type' => 'song', 'id' => (string) $song['song_id']]);
+    check($songExists() === 1, 'Delete accepted a missing CSRF token');
+    $deleteToken = token($manage);
+    redirected($browser->request($deletePage, ['type' => 'artist', 'id' => (string) $catalogArtist, 'csrf_token' => $deleteToken]),
+        $path('admin/manage.php?tab=artists'));
+    check((int) $db->query('SELECT COUNT(*) FROM artists WHERE artist_id = ' . (int) $catalogArtist)->fetchColumn() === 1,
+        'An artist with songs was deleted');
+    check(str_contains($browser->request($path('admin/manage.php?tab=artists'))['body'], 'Delete those first'),
+        'Blocked artist delete did not explain why');
+    redirected($browser->request($deletePage, ['type' => 'song', 'id' => (string) $song['song_id'], 'csrf_token' => $deleteToken]),
+        $path('admin/manage.php?tab=songs'));
+    check($songExists() === 0, 'Song was not deleted');
+    clearstatcache();   // PHP remembers earlier is_file() answers; make it look at the disk again
+    check(!is_file(dirname(__DIR__) . '/' . $song['audio_file']), 'Deleting a song left its audio file behind');
     check($browser->request($path('listener/index.php'))['status'] === 403, 'Admin accessed listener-only page');
     check($browser->request($detailPage)['status'] === 403, 'Admin accessed a listener playlist');
     check($browser->request($actionPage, $removeSong)['status'] === 403, 'Admin changed a listener playlist');
@@ -420,7 +473,7 @@ function exercise($base, $prefix, $db, $suffix)
     $db->exec("DELETE ct FROM contacts ct LEFT JOIN users u ON u.contact_id=ct.contact_id WHERE u.user_id IS NULL");
     $db->exec("DELETE u FROM users u JOIN credentials c ON c.user_id=u.user_id WHERE c.username='other$suffix'");
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, playlists, upload cleanup, admin database check, roles, CSRF, logout, deleted accounts\n";
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, playlists, upload cleanup, admin database check, catalog edit/delete, roles, CSRF, logout, deleted accounts\n";
 }
 
 $root = dirname(__DIR__);

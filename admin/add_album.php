@@ -10,6 +10,17 @@
  * either insert the row and redirect, or collect messages in $errors.
  * 4. Print the form. $old refills the fields after an error.
  *
+ * EDIT MODE (?id=)
+ * The same page also edits: add_album.php?id=5 opens album 5 with the form
+ * already filled in and saves it with UPDATE instead of INSERT. The Edit
+ * buttons on admin/manage.php link here. $existing holds the saved row from
+ * the albums table (null when adding) and $editId its id; the page title and
+ * button text switch between "Add" and "Edit" based on $existing.
+ * When editing, a new cover image is optional: without one the current file is
+ * kept; with one, the old file is deleted (delete_upload()) once the row is saved.
+ * An album that already has songs cannot be moved to another artist, or its
+ * songs would be credited to the wrong artist.
+ *
  * If there are no artists yet, the page shows a hint to add one first
  * instead of the form.
  */
@@ -34,6 +45,28 @@ $genreNames  = array_column($genres, 'genre_name', 'genre_id');
 // The keys of $old are exactly the form's field names.
 $errors = [];
 $old = ['album_name' => '', 'artist_id' => '', 'genre_id' => '', 'release_date' => '', 'total_tracks' => ''];
+
+// Edit mode: add_album.php?id=5 opens album 5 in this same form and saves with UPDATE.
+$editId = (int) ($_GET['id'] ?? 0);
+$existing = null;
+if ($editId > 0) {
+    $stmt = $pdo->prepare('SELECT * FROM albums WHERE album_id = ?');
+    $stmt->execute([$editId]);
+    $existing = $stmt->fetch();
+    if (!$existing) {
+        http_response_code(404);
+        exit('Album not found.');
+    }
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        $old = [
+            'album_name'   => $existing['album_name'],
+            'artist_id'    => (string) $existing['artist_id'],
+            'genre_id'     => (string) $existing['genre_id'],
+            'release_date' => (string) $existing['release_date'],
+            'total_tracks' => (string) $existing['total_tracks'],
+        ];
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
     $errors[] = 'Your form has expired. Please try again.';
@@ -64,27 +97,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
         $errors[] = 'Total tracks must be a whole number of 1 or more.';
     }
 
+    // Changing an album's artist would leave its songs credited to the old artist.
+    if ($existing && !$errors && (int) $old['artist_id'] !== (int) $existing['artist_id']) {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM songs WHERE album_id = ?');
+        $stmt->execute([$editId]);
+        if ($stmt->fetchColumn() > 0) {
+            $errors[] = 'This album already has songs, so its artist cannot be changed.';
+        }
+    }
+
     if (!$errors) {
         $coverPath = null;
         try {
-            // Store the cover (if any) and get back the path to save. See includes/upload.php.
+            // Store the new cover (if any) and get back the path to save. See includes/upload.php.
             $coverPath = save_image('cover_art', 'albums');
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO albums (album_name, release_date, artist_id, genre_id, total_tracks, cover_art)
-                 VALUES (?, ?, ?, ?, ?, ?)'
-            );
-
-            // The values line up, in order, with the six "?" placeholders above.
+            // The five values both INSERT and UPDATE need, in this order.
             // Empty optional fields are saved as NULL.
-            $stmt->execute([
+            $values = [
                 $old['album_name'],
                 $old['release_date'] !== '' ? $old['release_date'] : null,
                 (int) $old['artist_id'],
                 $old['genre_id'] !== '' ? (int) $old['genre_id'] : null,
                 $old['total_tracks'] !== '' ? (int) $old['total_tracks'] : null,
-                $coverPath,
-            ]);
+            ];
+
+            if ($existing) {
+                // Edit: keep the current cover unless a new one was uploaded.
+                $stmt = $pdo->prepare(
+                    'UPDATE albums
+                     SET album_name = ?, release_date = ?, artist_id = ?, genre_id = ?, total_tracks = ?, cover_art = ?
+                     WHERE album_id = ?'
+                );
+                $stmt->execute([...$values, $coverPath ?? $existing['cover_art'], $editId]);
+                if ($coverPath !== null) {
+                    delete_upload($existing['cover_art']);
+                }
+                $_SESSION['flash'] = ['type' => 'success', 'message' => 'Saved "' . $old['album_name'] . '".'];
+                redirect_to('admin/manage.php?tab=albums');
+            }
+
+            $stmt = $pdo->prepare(
+                'INSERT INTO albums (album_name, release_date, artist_id, genre_id, total_tracks, cover_art)
+                 VALUES (?, ?, ?, ?, ?, ?)'
+            );
+            $stmt->execute([...$values, $coverPath]);
 
             // Redirect after saving so a page refresh cannot add the album twice.
             header('Location: add_album.php?added=' . urlencode($old['album_name']));
@@ -101,7 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
 }
 
 // ---------- HTML starts here ----------
-$pageTitle = 'Add Album';
+// Words that change between adding and editing.
+$label = $existing ? 'Edit Album' : 'Add Album';
+$pageTitle = $label;
 require __DIR__ . '/../includes/header.php';
 ?>
 <div class="row justify-content-center">
@@ -109,13 +168,13 @@ require __DIR__ . '/../includes/header.php';
         <nav aria-label="breadcrumb">
             <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="index.php">Admin</a></li>
-                <li class="breadcrumb-item active" aria-current="page">Add Album</li>
+                <li class="breadcrumb-item active" aria-current="page"><?= $label ?></li>
             </ol>
         </nav>
 
         <div class="card shadow-sm">
             <div class="card-body p-4">
-                <h1 class="h3 mb-4"><i class="bi bi-disc"></i> Add Album</h1>
+                <h1 class="h3 mb-4"><i class="bi bi-disc"></i> <?= $label ?></h1>
 
                 <?php // An album needs an artist, so with zero artists we show a hint instead of the form. ?>
                 <?php if (!$artists): ?>
@@ -131,7 +190,7 @@ require __DIR__ . '/../includes/header.php';
                     <?php require __DIR__ . '/../includes/errors.php'; ?>
 
                     <?php // enctype="multipart/form-data" is required for the cover image upload. ?>
-                    <form method="post" action="add_album.php" enctype="multipart/form-data">
+                    <form method="post" action="add_album.php<?= $existing ? '?id=' . $editId : '' ?>" enctype="multipart/form-data">
                         <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
                         <div class="row g-3">
                             <div class="col-12">
@@ -178,7 +237,7 @@ require __DIR__ . '/../includes/header.php';
                                 <div class="form-text">JPG, PNG, GIF or WebP, up to 2 MB.</div>
                             </div>
                             <div class="col-12">
-                                <button type="submit" class="btn btn-success"><i class="bi bi-plus-lg"></i> Add Album</button>
+                                <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> <?= $existing ? 'Save changes' : 'Add Album' ?></button>
                             </div>
                         </div>
                     </form>
