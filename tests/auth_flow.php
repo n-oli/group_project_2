@@ -136,6 +136,67 @@ function redirected($response, $location)
         'Unexpected redirect: ' . json_encode($response) . ', expected ' . $location);
 }
 
+function exercise_account_management($browser, $base, $path, $db, $data, $suffix, $songId, $otherPlaylistId)
+{
+    $member = new Browser($base);
+    $data['username'] = "managed$suffix";
+    $data['email'] = "managed$suffix@example.test";
+    $data['csrf_token'] = token($member->request($path('register.php')));
+    redirected($member->request($path('register.php'), $data), $path('login.php?registered=1'));
+    $login = ['username' => $data['username'], 'password' => $data['password'],
+              'csrf_token' => token($member->request($path('login.php')))];
+    redirected($member->request($path('login.php'), $login), $path('listener/index.php'));
+    $lookup = $db->prepare('SELECT user_id FROM credentials WHERE username=?');
+    $lookup->execute([$data['username']]);
+    $id = $lookup->fetchColumn();
+    $page = $path("admin/user.php?id=$id");
+    $directory = $browser->request($path('admin/index.php?account=' . urlencode($data['email'])));
+    check(str_contains($directory['body'], "user.php?id=$id") && !str_contains($directory['body'], "listener$suffix@example.test"),
+        'Account lookup returned the wrong accounts');
+    check($member->request($page)['status'] === 403, 'Listener opened account management');
+    $csrf = token($browser->request($page));
+    $post = fn($action, $extra = []) => $browser->request($page, ['csrf_token' => $csrf, 'action' => $action] + $extra);
+    check($browser->request($page, ['action' => 'create'])['status'] === 403, 'Missing account form token accepted');
+    check($post('rename', ['playlist_id' => $otherPlaylistId, 'playlist_name' => 'Wrong owner'])['status'] === 404,
+        'Account management changed another owner’s playlist');
+    check($browser->request($page . '&playlist=' . $otherPlaylistId)['status'] === 404, 'Wrong owner playlist was displayed');
+    foreach (['save_favorite', 'save_favorite', 'remove_favorite', 'save_favorite'] as $action) {
+        redirected($post($action, ['song_id' => $songId]), $page . '&saved=1');
+        $favorites = $member->request($path('listener/favorites.php'));
+        check(str_contains($favorites['body'], 'data-title=') === ($action === 'save_favorite'), 'Managed favorites out of sync');
+    }
+    $libraryPage = $path('admin/libraries.php?q=Playlist');
+    check($member->request($libraryPage)['status'] === 403, 'Listener opened global library search');
+    $matches = $browser->request($libraryPage);
+    check(str_contains($matches['body'], $data['email']) && str_contains($matches['body'], 'Favorites</a>'),
+        'Global library search missed the selected user');
+    $created = $post('create', ['playlist_name' => 'Managed mix']);
+    check($created['status'] === 302 && preg_match('/playlist=(\d+)/', $created['location'], $match), 'Admin playlist creation failed');
+    $pid = (int) $match[1];
+    $fields = ['playlist_id' => $pid, 'song_id' => $songId];
+    foreach (['add_song', 'remove_song', 'add_song'] as $action) {
+        redirected($post($action, $fields), $page . "&playlist=$pid&saved=1");
+        $detail = $member->request($path("listener/playlist.php?id=$pid"));
+        check(str_contains($detail['body'], 'data-title=') === ($action === 'add_song'), 'Playlist membership out of sync');
+    }
+    redirected($post('rename', $fields + ['playlist_name' => 'Admin rename']), $page . "&playlist=$pid&saved=1");
+    check(str_contains($member->request($path('listener/playlists.php'))['body'], 'Admin rename'), 'New name missing');
+    check(str_contains($browser->request($libraryPage)['body'], 'Admin rename</a>'), 'Library search omitted playlist location');
+    check($post('delete', $fields)['status'] === 400, 'Unchecked deletion accepted');
+    redirected($post('delete', $fields + ['confirm' => 'yes']), $page . '&saved=1');
+    check($member->request($path("listener/playlist.php?id=$pid"))['status'] === 404, 'Removed playlist still exists');
+    $promote = ['previous_role' => 'listener', 'role' => 'admin'];
+    redirected($post('role', $promote), $page . '&saved=1');
+    check($member->request($path('admin/index.php'))['status'] === 200, 'Promotion did not take effect');
+    check($post('role', $promote)['status'] === 409, 'Stale role form accepted');
+    redirected($post('role', ['previous_role' => 'admin', 'role' => 'listener']), $page . '&saved=1');
+    check($member->request($page)['status'] === 403, 'Demoted session retained management access');
+    $lookup->execute(["listener$suffix"]);
+    $self = $path('admin/user.php?id=' . $lookup->fetchColumn());
+    check($browser->request($self, ['csrf_token' => $csrf, 'action' => 'role', 'role' => 'listener',
+        'previous_role' => 'admin'])['status'] === 409, 'Last administrator could demote themselves');
+}
+
 // The actual test scenario. $prefix is '' or '/<folder>' depending on where
 // the app is mounted; $suffix keeps usernames different between the two runs.
 function exercise($base, $prefix, $db, $suffix)
@@ -354,6 +415,7 @@ function exercise($base, $prefix, $db, $suffix)
     $deleteAdmin = $path('delete_account.php');
     $lastAdmin = $browser->request($deleteAdmin, ['csrf_token' => token($admin), 'confirm' => 'yes', 'password' => $data['password']]);
     check(str_contains($lastAdmin['body'], 'Another administrator is required'), 'Last admin could delete their account');
+    exercise_account_management($browser, $base, $path, $db, $data, $suffix, $songId, $playlistId);
     $catalog = $path('admin/songs.php');
     check(str_contains($browser->request($catalog . '?q=' . urlencode("Catalog $suffix item") . '&page=2')['body'],
         "Catalog $suffix item 26"), 'Catalog pagination lost its search');
@@ -550,7 +612,7 @@ function exercise($base, $prefix, $db, $suffix)
     $contact->execute([$data['email']]);
     check(!(int) $contact->fetchColumn(), 'Deleted account left contact details');
     redirected($other->request($path('profile.php')), $path('login.php'));
-    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, password reset, deleted accounts\n";
+    echo 'PASS: ' . ($prefix ?: '/') . " registration, login, paged search, library filters, favorite retries, playlists, catalog editing and removal, upload cleanup, admin database check, roles, CSRF, logout, live suggestions, password reset, deleted accounts, admin access and library management\n";
 }
 
 $root = dirname(__DIR__);
