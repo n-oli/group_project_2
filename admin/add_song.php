@@ -1,33 +1,35 @@
 <?php
-/**
- * admin/add_song.php - form to add a song (title, artist, optional album and
- * genre, release date, and length).
- *
- * All three admin "add" pages follow the same recipe:
- * 1. require_user('admin') - only admins get past this line.
- * 2. Load the choices for the dropdowns from the database.
- * 3. If the form was submitted (POST): tidy the input, validate it, and
- * either insert the row and redirect, or collect messages in $errors.
- * 4. Print the form. $old refills the fields after an error.
- *
- * EDIT MODE (?id=)
- * The same page also edits: add_song.php?id=5 opens song 5 with the form
- * already filled in and saves it with UPDATE instead of INSERT. The Edit
- * buttons on admin/manage.php link here. $existing holds the saved row from
- * the songs table (null when adding) and $editId its id; the page title and
- * button text switch between "Add" and "Edit" based on $existing.
- * When editing, a new audio file is optional: without one the current file is
- * kept; with one, the old file is deleted (delete_upload()) once the row is saved.
- *
- * Things that are special about songs:
- * - The length is typed as minutes + seconds but stored as total seconds.
- * - If an album is chosen it must belong to the chosen artist.
- * - Audio is required when adding and saved under uploads/songs.
- */
+// Add a song or edit its metadata. Editing keeps the original audio and library references.
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/upload.php';
 $user = require_user('admin');
+
+$song = null;
+if (isset($_GET['id'])) {
+    $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
+    $editing = $_SERVER['REQUEST_METHOD'] === 'POST' && valid_csrf_token();
+    if ($editing) {
+        $pdo->beginTransaction();
+    }
+    $stmt = $pdo->prepare('SELECT * FROM songs WHERE song_id = ?' . ($editing ? ' FOR UPDATE' : ''));
+    $stmt->execute([$id ?: 0]);
+    $song = $stmt->fetch();
+    if (!$song) {
+        if ($editing) {
+            $pdo->rollBack();
+        }
+        http_response_code(404);
+        exit('Song not found.');
+    }
+    $revision = hash('sha256', serialize($song));
+    if ($editing && ($_POST['revision'] ?? '') !== $revision) {
+        $pdo->rollBack();
+        http_response_code(409);
+        exit('Song details changed. Reopen the song from Manage songs before editing.');
+    }
+}
+$pageTitle = $song ? 'Edit song' : 'Add Song';
 
 // Choices for the three dropdowns. Albums also fetch their artist so the
 // dropdown can read "Album - Artist" and so we can check they match.
@@ -52,62 +54,50 @@ $errors = [];
 $old = ['song_title' => '', 'artist_id' => '', 'album_id' => '', 'genre_id' => '',
         'release_date' => '', 'minutes' => '', 'seconds' => ''];
 
-// Edit mode: add_song.php?id=5 opens song 5 in this same form and saves with UPDATE.
-// Without ?id= the page works exactly as before (add a new song).
-$editId = (int) ($_GET['id'] ?? 0);
-$existing = null;
-if ($editId > 0) {
-    $stmt = $pdo->prepare('SELECT * FROM songs WHERE song_id = ?');
-    $stmt->execute([$editId]);
-    $existing = $stmt->fetch();
-    if (!$existing) {
-        http_response_code(404);
-        exit('Song not found.');
+if ($song) {
+    foreach (['song_title', 'artist_id', 'album_id', 'genre_id', 'release_date'] as $key) {
+        $old[$key] = (string) $song[$key];
     }
-    // First visit: fill the form with the saved values.
-    // (string) turns NULL into '' so empty optional fields stay empty.
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        $old = [
-            'song_title'   => $existing['song_title'],
-            'artist_id'    => (string) $existing['artist_id'],
-            'album_id'     => (string) $existing['album_id'],
-            'genre_id'     => (string) $existing['genre_id'],
-            'release_date' => (string) $existing['release_date'],
-            'minutes'      => (string) intdiv($existing['song_duration'], 60),
-            'seconds'      => (string) ($existing['song_duration'] % 60),
-        ];
-    }
+    $old['minutes'] = intdiv($song['song_duration'], 60);
+    $old['seconds'] = $song['song_duration'] % 60;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
     $errors[] = 'Your form has expired. Please try again.';
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Read every field named in $old from the submitted form, trimming spaces.
+    // A missing or malformed optional field is treated as empty.
     foreach ($old as $key => $value) {
-        $old[$key] = trim($_POST[$key] ?? '');
+        $old[$key] = is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
     }
 
     if ($old['song_title'] === '') {
         $errors[] = 'Song title is required.';
     }
-    if (!isset($artistNames[(int) $old['artist_id']])) {
+    if (mb_strlen($old['song_title']) > 255) {
+        $errors[] = 'Use at most 255 characters for the song title.';
+    }
+    if (!isset($artistNames[$old['artist_id']])) {
         $errors[] = 'Choose an artist.';
     }
 
     // Album is optional (a single has none). When one is chosen it must exist
     // and must be by the same artist as the song.
     if ($old['album_id'] !== '') {
-        if (!isset($albumArtists[(int) $old['album_id']])) {
+        if (!isset($albumArtists[$old['album_id']])) {
             $errors[] = 'Choose a valid album.';
-        } elseif ((int) $albumArtists[(int) $old['album_id']] !== (int) $old['artist_id']) {
+        } elseif ((int) $albumArtists[$old['album_id']] !== (int) $old['artist_id']) {
             $errors[] = 'That album belongs to a different artist.';
         }
     }
-    if ($old['genre_id'] !== '' && !isset($genreNames[(int) $old['genre_id']])) {
+    if ($old['genre_id'] !== '' && !isset($genreNames[$old['genre_id']])) {
         $errors[] = 'Choose a valid genre.';
     }
-    if ($old['release_date'] !== '' && !DateTime::createFromFormat('Y-m-d', $old['release_date'])) {
-        $errors[] = 'Release date is not a valid date.';
+    if ($old['release_date'] !== '') {
+        $date = $old['release_date'];
+        if (!preg_match('/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $date)
+            || !checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4))) {
+            $errors[] = 'Release date is not a valid date.';
+        }
     }
 
     // filter_var(..., FILTER_VALIDATE_INT) returns the whole number, or false if
@@ -115,52 +105,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
     // 0 is a valid answer (0 minutes 45 seconds) and must not count as a failure.
     $minutes = filter_var($old['minutes'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
     $seconds = filter_var($old['seconds'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 59]]);
-    if ($minutes === false || $seconds === false || $minutes * 60 + $seconds === 0) {
+    if ($minutes === false || $seconds === false || $minutes * 60 + $seconds === 0 || $minutes * 60 + $seconds > 2147483647) {
         $errors[] = 'Enter a length like 3 minutes 35 seconds (seconds 0-59).';
     }
 
     if (!$errors) {
         $audioPath = null;
         try {
-            // Store the new audio file, if one was chosen (null if not).
-            $audioPath = save_audio('audio_file', 'songs');
-
-            // The six values both INSERT and UPDATE need, in this order.
             $values = [
-                $old['song_title'],
-                (int) $old['artist_id'],
-                $old['album_id'] !== '' ? (int) $old['album_id'] : null,
-                $old['genre_id'] !== '' ? (int) $old['genre_id'] : null,
-                $old['release_date'] !== '' ? $old['release_date'] : null,
+                $old['song_title'], (int) $old['artist_id'],
+                $old['album_id'] === '' ? null : (int) $old['album_id'],
+                $old['genre_id'] === '' ? null : (int) $old['genre_id'],
+                $old['release_date'] === '' ? null : $old['release_date'],
                 $minutes * 60 + $seconds,
             ];
-
-            if ($existing) {
-                // Edit: keep the current audio file unless a new one was uploaded.
-                $stmt = $pdo->prepare(
-                    'UPDATE songs
-                     SET song_title = ?, artist_id = ?, album_id = ?, genre_id = ?,
-                         release_date = ?, song_duration = ?, audio_file = ?
-                     WHERE song_id = ?'
-                );
-                $stmt->execute([...$values, $audioPath ?? $existing['audio_file'], $editId]);
-                if ($audioPath !== null) {
-                    delete_upload($existing['audio_file']);   // the old file is no longer used
-                }
-                $_SESSION['flash'] = ['type' => 'success', 'message' => 'Saved "' . $old['song_title'] . '".'];
-                redirect_to('admin/manage.php?tab=songs');
+            if ($song) {
+                $values[] = $id;
+                $stmt = $pdo->prepare('UPDATE songs SET song_title = ?, artist_id = ?, album_id = ?,
+                    genre_id = ?, release_date = ?, song_duration = ? WHERE song_id = ?');
+                $stmt->execute($values);
+                $pdo->commit();
+                redirect_to('admin/songs.php');
             }
-
-            // Add: a new song must have audio.
+            $audioPath = save_audio('audio_file', 'songs');
             if ($audioPath === null) {
                 throw new RuntimeException('Choose an audio file.');
             }
-            $stmt = $pdo->prepare(
-                'INSERT INTO songs (song_title, artist_id, album_id, genre_id, release_date, song_duration, audio_file)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)'
-            );
-            $stmt->execute([...$values, $audioPath]);
-
+            $values[] = $audioPath;
+            $stmt = $pdo->prepare('INSERT INTO songs
+                (song_title, artist_id, album_id, genre_id, release_date, song_duration, audio_file)
+                VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute($values);
             header('Location: add_song.php?added=' . urlencode($old['song_title']));
             exit;
         } catch (PDOException $e) {
@@ -175,10 +150,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
     }
 }
 
+if ($pdo->inTransaction()) {
+    $pdo->rollBack();
+}
+
 // ---------- HTML starts here ----------
-// Words that change between adding and editing.
-$label = $existing ? 'Edit Song' : 'Add Song';
-$pageTitle = $label;
 require __DIR__ . '/../includes/header.php';
 ?>
 <div class="row justify-content-center">
@@ -186,13 +162,13 @@ require __DIR__ . '/../includes/header.php';
         <nav aria-label="breadcrumb">
             <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="index.php">Admin</a></li>
-                <li class="breadcrumb-item active" aria-current="page"><?= $label ?></li>
+                <li class="breadcrumb-item active" aria-current="page"><?= escape($pageTitle) ?></li>
             </ol>
         </nav>
 
         <div class="card shadow-sm">
             <div class="card-body p-4">
-                <h1 class="h3 mb-4"><i class="bi bi-music-note"></i> <?= $label ?></h1>
+                <h1 class="h3 mb-4"><i class="bi bi-music-note"></i> <?= escape($pageTitle) ?></h1>
 
                 <?php // A song needs an artist, so with zero artists we show a hint instead of the form. ?>
                 <?php if (!$artists): ?>
@@ -201,23 +177,28 @@ require __DIR__ . '/../includes/header.php';
                     </div>
                 <?php else: ?>
 
-                    <?php if (isset($_GET['added'])): ?>
+                    <?php if (is_string($_GET['added'] ?? null)): ?>
                         <div class="alert alert-success">Added <?= htmlspecialchars($_GET['added']) ?>.</div>
                     <?php endif; ?>
 
                     <?php require __DIR__ . '/../includes/errors.php'; ?>
 
-                    <form method="post" action="add_song.php<?= $existing ? '?id=' . $editId : '' ?>" enctype="multipart/form-data">
+                    <form method="post" action="add_song.php<?= $song ? '?id=' . (int) $id : '' ?>" enctype="multipart/form-data">
                         <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
+                        <?php if ($song): ?>
+                            <input type="hidden" name="revision" value="<?= escape($revision) ?>">
+                        <?php endif; ?>
                         <div class="row g-3">
+                            <?php if (!$song): ?>
                             <div class="col-12">
                                 <label for="audio_file" class="form-label">Audio file</label>
-                                <input type="file" class="form-control" id="audio_file" name="audio_file" accept="audio/*" <?= $existing ? '' : 'required' ?>>
-                                <div class="form-text">MP3, OGG or WAV, up to 20 MB.<?= $existing ? ' Leave empty to keep the current file.' : '' ?></div>
+                                <input type="file" class="form-control" id="audio_file" name="audio_file" accept="audio/*" required>
+                                <div class="form-text">MP3, OGG or WAV, up to 20 MB.</div>
                             </div>
+                            <?php endif; ?>
                             <div class="col-12">
                                 <label for="song_title" class="form-label">Song title</label>
-                                <input type="text" class="form-control" id="song_title" name="song_title"
+                                <input type="text" class="form-control" id="song_title" name="song_title" maxlength="255"
                                        value="<?= htmlspecialchars($old['song_title']) ?>" required>
                             </div>
                             <div class="col-md-6">
@@ -273,7 +254,8 @@ require __DIR__ . '/../includes/header.php';
                                 </div>
                             </div>
                             <div class="col-12">
-                                <button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> <?= $existing ? 'Save changes' : 'Add Song' ?></button>
+                                <button type="submit" class="btn btn-success"><?= $song ? 'Save changes' : 'Add Song' ?></button>
+                                <a href="songs.php" class="btn btn-link">Manage songs</a>
                             </div>
                         </div>
                     </form>
@@ -284,9 +266,8 @@ require __DIR__ . '/../includes/header.php';
     </div>
 </div>
 <script>
-// this is helper javascirpt to extract length in seconds of uploaded audio file   
 // When a file is chosen, read its length and fill in the minutes/seconds boxes.
-document.getElementById('audio_file').addEventListener('change', function () {
+document.getElementById('audio_file')?.addEventListener('change', function () {
     const file = this.files[0];
     if (!file) return;
 

@@ -54,15 +54,17 @@ Open the admin dashboard and click **Manage catalog (edit / delete)**, or go to
 - **Add**: the green "Add" buttons open `admin/add_song.php`, `add_album.php`
   and `add_artist.php`, as before.
 - **Edit**: each row's Edit button opens the same add form with `?id=` (for
-  example `admin/add_song.php?id=5`), already filled in. Saving updates the row.
-  Choosing a new audio file, cover or photo replaces the old one and deletes the
-  old file from `uploads/`; leaving the file field empty keeps the current file.
-- **Delete**: each row's Delete button asks for confirmation, then posts to
-  `admin/delete.php` (POST with a CSRF token only). Deleting a song also deletes
-  its audio file and removes it from playlists, favorites and listening history.
-  To avoid losing data by accident, an album that still has songs, or an artist
-  who still has albums or songs, cannot be deleted; the page explains what to
-  remove first.
+  example `admin/add_album.php?id=5`), already filled in. Saving updates the row.
+  For albums and artists, choosing a new cover or photo replaces the old one and
+  deletes the old file from `uploads/`; leaving the file field empty keeps it.
+  Editing a song changes its details and keeps its audio file.
+- **Delete albums and artists**: the Delete button asks for confirmation, then
+  posts to `admin/delete.php` (POST with a CSRF token only). To avoid losing data
+  by accident, an album that still has songs, or an artist who still has albums
+  or songs, cannot be deleted; the page explains what to remove first.
+- **Remove songs**: the Remove button opens `admin/remove_song.php`, which asks
+  for confirmation, removes the song from every playlist and favorites list, and
+  deletes its uploaded audio file. `admin/songs.php` searches the whole catalog.
 - An album that already has songs cannot be moved to a different artist.
 - After saving or deleting, `manage.php` shows a one-time message at the top.
 
@@ -102,7 +104,9 @@ listener/browse.php        Browse page to see the available music and play
 admin/index.php            Admin dashboard: counts, latest songs, all users
 admin/add_*.php            Admin forms to add an artist, album, or song; with ?id= they edit one
 admin/manage.php           Catalog manager: lists songs, albums, artists with Edit / Delete
-admin/delete.php           Deletes a song, album or artist (POST only, from manage.php)
+admin/delete.php           Deletes an album or artist (POST only, from manage.php)
+admin/songs.php            Search all songs, with Edit and Remove links
+admin/remove_song.php      Confirms and removes one song and its audio file
 includes/app.php           Helpers: app_url(), escape(), redirect_to(), CSRF
 includes/auth.php          current_user() and require_user('role')
 includes/db.php            Database connection ($pdo)

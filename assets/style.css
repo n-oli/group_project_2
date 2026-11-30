@@ -11,3 +11,14 @@ body:has(#player) { padding-bottom: 7rem; }
 @media (max-width: 767px) {
     body:has(#player) { padding-bottom: 12rem; }   /* the bar wraps onto more rows on phones */
 }
+
+.song-matches {
+    position: absolute;
+    z-index: 10;
+    top: 100%;
+    width: 100%;
+    max-height: 18rem;
+    overflow-y: auto;
+    background: var(--bs-body-bg, white);
+}
+.song-matches[hidden] { display: none; }

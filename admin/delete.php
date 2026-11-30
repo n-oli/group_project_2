@@ -1,16 +1,17 @@
 <?php
 /**
- * admin/delete.php - deletes one song, album or artist.
+ * admin/delete.php - deletes one album or artist.
  *
  * It has no page of its own. The Delete buttons on admin/manage.php send a
- * small POST form here with three fields: type (song/album/artist), id, and
- * the CSRF token. After deleting, it goes back to manage.php with a message.
+ * small POST form here with three fields: type (album/artist), id, and the
+ * CSRF token. After deleting, it goes back to manage.php with a message.
+ *
+ * Songs are not deleted here: they have their own confirmation page,
+ * admin/remove_song.php, which also cleans up the audio file.
  *
  * Rules:
- * - Song:   the row and its audio file are deleted. Its entries in playlists,
- *           favorites and listening history disappear with it (ON DELETE CASCADE).
- * - Album:  refused while songs still belong to it.
- * - Artist: refused while they still have albums or songs.
+ * - Album:  refused while songs still belong to it. Its cover image is deleted.
+ * - Artist: refused while they still have albums or songs. Their photo is deleted.
  * Refusing is safer than silently deleting a whole discography by mistake.
  */
 require_once __DIR__ . '/../includes/auth.php';
@@ -30,25 +31,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect_to('admin/manage.php');
 }
 if (!valid_csrf_token()) {
-    back_to_manage('songs', 'danger', 'Your form has expired. Please try again.');
+    back_to_manage('albums', 'danger', 'Your form has expired. Please try again.');
 }
 
 $type = $_POST['type'] ?? '';
 $id   = (int) ($_POST['id'] ?? 0);
-
-// ---------- Song ----------
-if ($type === 'song') {
-    $stmt = $pdo->prepare('SELECT song_title, audio_file FROM songs WHERE song_id = ?');
-    $stmt->execute([$id]);
-    $song = $stmt->fetch();
-    if (!$song) {
-        back_to_manage('songs', 'warning', 'That song no longer exists.');
-    }
-
-    $pdo->prepare('DELETE FROM songs WHERE song_id = ?')->execute([$id]);
-    delete_upload($song['audio_file']);   // remove the MP3 only after the row is gone
-    back_to_manage('songs', 'success', 'Deleted "' . $song['song_title'] . '".');
-}
 
 // ---------- Album ----------
 if ($type === 'album') {
@@ -96,4 +83,4 @@ if ($type === 'artist') {
 }
 
 // Anything else (an edited form, a typo in "type")
-back_to_manage('songs', 'danger', 'Unknown item to delete.');
+back_to_manage('albums', 'danger', 'Unknown item to delete.');

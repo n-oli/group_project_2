@@ -3,8 +3,12 @@
  * admin/manage.php - the catalog manager: every song, album and artist in
  * three Bootstrap tabs, each row with an Edit button and a Delete button.
  *
- * - Edit opens the same form used for adding, in edit mode (add_song.php?id=5).
- * - Delete posts a small form to admin/delete.php, after a confirmation.
+ * - Edit opens the same form used for adding, in edit mode (add_album.php?id=5).
+ * - Albums and artists: Delete posts a small form to admin/delete.php, after a
+ *   confirmation popup.
+ * - Songs: Edit and Remove use the song pages (add_song.php?id= and
+ *   remove_song.php), which have their own confirmation step. The full song
+ *   search with paging is on admin/songs.php.
  * - Messages from delete.php and the edit forms are shown at the top
  *   (they travel in $_SESSION['flash'] and are shown once).
  */
@@ -44,13 +48,19 @@ $artists = $pdo->query(
      ORDER BY ar.artist_name'
 )->fetchAll();
 
-// Prints the Edit link and the Delete form for one row.
+// Prints the Edit link and the Delete button for one row.
 function row_actions(string $type, int $id, string $name): void
 {
     $edit = app_url("admin/add_$type.php?id=$id");
     ?>
     <div class="d-flex gap-2 justify-content-end">
         <a class="btn btn-sm btn-outline-secondary" href="<?= escape($edit) ?>"><i class="bi bi-pencil"></i> Edit</a>
+        <?php if ($type === 'song'): ?>
+            <?php // Songs are removed on their own confirmation page, which also deletes the audio file. ?>
+            <a class="btn btn-sm btn-outline-danger" href="<?= escape(app_url("admin/remove_song.php?id=$id")) ?>">
+                <i class="bi bi-trash"></i> Remove
+            </a>
+        <?php else: ?>
         <form method="post" action="<?= escape(app_url('admin/delete.php')) ?>" class="m-0"
               onsubmit="return confirm(<?= escape(json_encode('Delete "' . $name . '"? This cannot be undone.')) ?>);">
             <input type="hidden" name="csrf_token" value="<?= escape(csrf_token()) ?>">
@@ -58,6 +68,7 @@ function row_actions(string $type, int $id, string $name): void
             <input type="hidden" name="id" value="<?= $id ?>">
             <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i> Delete</button>
         </form>
+        <?php endif; ?>
     </div>
     <?php
 }
@@ -96,6 +107,7 @@ require __DIR__ . '/../includes/header.php';
     <?php // ---------- Songs ---------- ?>
     <div class="tab-pane fade <?= $tab === 'songs' ? 'show active' : '' ?>" id="tab-songs" role="tabpanel">
         <a class="btn btn-success btn-sm mb-3" href="add_song.php"><i class="bi bi-plus-lg"></i> Add song</a>
+        <a class="btn btn-outline-secondary btn-sm mb-3 ms-1" href="songs.php"><i class="bi bi-search"></i> Search songs</a>
         <?php if (!$songs): ?>
             <div class="alert alert-info">No songs yet.</div>
         <?php else: ?>

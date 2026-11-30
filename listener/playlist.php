@@ -12,6 +12,10 @@ if (!$playlist) {
     exit('Playlist not found.');
 }
 
+require_once dirname(__DIR__) . '/includes/song_search.php';
+$q = song_search_term($_GET['q'] ?? '');
+$params = [$playlistId];
+$filter = song_search_condition($q, $params);
 $songQuery = $pdo->prepare(
     'SELECT s.song_id, s.song_title, s.song_duration, s.audio_file,
             a.artist_name, al.album_name
@@ -19,10 +23,11 @@ $songQuery = $pdo->prepare(
      JOIN songs s ON s.song_id = ps.song_id
      JOIN artists a ON a.artist_id = s.artist_id
      LEFT JOIN albums al ON al.album_id = s.album_id
-     WHERE ps.playlist_id = ?
+     LEFT JOIN genres g ON g.genre_id = s.genre_id
+     WHERE ps.playlist_id = ?' . $filter . '
      ORDER BY ps.position, ps.song_id'
 );
-$songQuery->execute([$playlistId]);
+$songQuery->execute($params);
 $songs = $songQuery->fetchAll();
 
 $availableQuery = $pdo->prepare(
@@ -42,7 +47,10 @@ require dirname(__DIR__) . '/includes/header.php';
 <p><a href="<?= escape(app_url('listener/playlists.php')) ?>">&larr; My Playlists</a></p>
 <h1 class="h2 mb-4"><?= escape($playlist['playlist_name']) ?></h1>
 
-<?php if (!$songs): ?>
+<?php $searchPage = 'listener/playlist.php'; require dirname(__DIR__) . '/includes/song_search_form.php'; ?>
+<?php if (!$songs && $q !== ''): ?>
+    <p class="alert alert-info">No songs match “<?= escape($q) ?>”.</p>
+<?php elseif (!$songs): ?>
     <div class="alert alert-info">This playlist is empty. Add a song below.</div>
 <?php else: ?>
     <div class="table-responsive">
@@ -104,7 +112,7 @@ require dirname(__DIR__) . '/includes/header.php';
             <button type="submit" class="btn btn-success">Add song</button>
         </div>
     </form>
-<?php elseif (!$songs): ?>
+<?php elseif (!$songs && $q === ''): ?>
     <p class="text-body-secondary">No playable songs are available yet.</p>
 <?php endif; ?>
 
@@ -118,7 +126,7 @@ require dirname(__DIR__) . '/includes/header.php';
             <div class="input-group">
                 <input type="text" class="form-control" id="rename_playlist" name="playlist_name"
                        value="<?= escape($playlist['playlist_name']) ?>" maxlength="100" required>
-                <button type="submit" class="btn btn-outline-light">Save</button>
+                <button type="submit" class="btn btn-outline-secondary">Save</button>
             </div>
         </form>
     </div>

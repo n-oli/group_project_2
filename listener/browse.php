@@ -24,47 +24,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && valid_csrf_token()
 // --- What did they search for? -----------------------------------------
 // GET is right for search: the URL can be bookmarked and refreshed.
 // mb_substr keeps it inside the VARCHAR(255) column.
-$rawQuery = $_GET['q'] ?? '';
-$q = trim(mb_substr(is_string($rawQuery) ? $rawQuery : '', 0, 100));
+require_once dirname(__DIR__) . '/includes/song_search.php';
+$q = song_search_term($_GET['q'] ?? '');
 
 // --- Find the songs ---------------------------------------------------------
 // LIKE '%burna%' means "contains burna" (not case-sensitive in our database).
-$fromSql = 'FROM songs s
-        JOIN artists a      ON a.artist_id = s.artist_id
-        LEFT JOIN albums al ON al.album_id = s.album_id
-        LEFT JOIN genres g  ON g.genre_id  = s.genre_id
-        WHERE s.audio_file IS NOT NULL';
-$params = [];
-
-if ($q !== '') {
-    // % and _ are wildcards in LIKE. addcslashes() puts a \ in front of them so
-    // a search for "100%" looks for a real % sign instead of matching everything.
-    $like = '%' . addcslashes($q, '\\%_') . '%';
-    $fromSql .= ' AND (s.song_title LIKE ? OR a.artist_name LIKE ?
-                       OR al.album_name LIKE ? OR g.genre_name LIKE ?)';
-    $params = [$like, $like, $like, $like];
-}
-
-$count = $pdo->prepare('SELECT COUNT(*) ' . $fromSql);
-$count->execute($params);
-$totalSongs = (int) $count->fetchColumn();
-$perPage = 25;
-$totalPages = max(1, (int) ceil($totalSongs / $perPage));
-$requestedPage = filter_input(INPUT_GET, 'page', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-$page = min($requestedPage ?: 1, $totalPages);
-
-$sql = 'SELECT s.song_id, s.song_title, s.song_duration, s.audio_file,
-               a.artist_name, al.album_name ' . $fromSql .
-       ' ORDER BY a.artist_name, s.song_title, s.song_id LIMIT ? OFFSET ?';
-$stmt = $pdo->prepare($sql);
-$position = 1;
-foreach ($params as $param) {
-    $stmt->bindValue($position++, $param);
-}
-$stmt->bindValue($position++, $perPage, PDO::PARAM_INT);
-$stmt->bindValue($position, ($page - 1) * $perPage, PDO::PARAM_INT);
-$stmt->execute();
-$songs = $stmt->fetchAll();
+[$songs, $page, $totalPages, $totalSongs] = catalog_page($pdo, $q, true);
 
 // --- Save the search -------------------------------------------------------
 // Skip it when it is the same as their last search, so refreshing the page
@@ -99,17 +64,7 @@ require dirname(__DIR__) . '/includes/header.php';
 <h1 class="h2 mb-4"><i class="bi bi-collection-play"></i> Browse music</h1>
 
 <?php // Search box. method="get" puts the search in the URL: browse.php?q=... ?>
-<form method="get" action="<?= escape(app_url('listener/browse.php')) ?>" class="mb-3" role="search">
-    <div class="input-group">
-        <span class="input-group-text"><i class="bi bi-search"></i></span>
-        <input type="search" class="form-control" name="q" value="<?= escape($q) ?>"
-               placeholder="Search songs, artists, albums or genres" maxlength="100" aria-label="Search music">
-        <button type="submit" class="btn btn-success">Search</button>
-        <?php if ($q !== ''): ?>
-            <a href="<?= escape(app_url('listener/browse.php')) ?>" class="btn btn-outline-secondary">Clear</a>
-        <?php endif; ?>
-    </div>
-</form>
+<?php $searchPage = 'listener/browse.php'; require dirname(__DIR__) . '/includes/song_search_form.php'; ?>
 
 <?php if ($recent): ?>
     <div class="d-flex flex-wrap align-items-center gap-2 mb-4">
@@ -135,21 +90,7 @@ require dirname(__DIR__) . '/includes/header.php';
     <?php if ($q !== ''): ?>
         <p class="text-body-secondary"><?= $totalSongs ?> result<?= $totalSongs === 1 ? '' : 's' ?> for "<?= escape($q) ?>"</p>
     <?php endif; ?>
-    <?php if ($totalPages > 1): ?>
-        <nav class="d-flex justify-content-between align-items-center mb-3" aria-label="Song pages">
-            <?php if ($page > 1): ?>
-                <a href="<?= escape(app_url('listener/browse.php') . '?' . http_build_query(['q' => $q, 'page' => $page - 1])) ?>">&larr; Previous</a>
-            <?php else: ?>
-                <span></span>
-            <?php endif; ?>
-            <span>Page <?= $page ?> of <?= $totalPages ?></span>
-            <?php if ($page < $totalPages): ?>
-                <a href="<?= escape(app_url('listener/browse.php') . '?' . http_build_query(['q' => $q, 'page' => $page + 1])) ?>">Next &rarr;</a>
-            <?php else: ?>
-                <span></span>
-            <?php endif; ?>
-        </nav>
-    <?php endif; ?>
+    <?php require dirname(__DIR__) . '/includes/song_pages.php'; ?>
     <?php require dirname(__DIR__) . '/includes/song_table.php'; ?>
 <?php endif; ?>
 

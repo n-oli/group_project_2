@@ -14,7 +14,7 @@
  * variable name.
  *
  * WHY IT RE-READS THE DATABASE EVERY TIME
- * The session only stores the user's id. The role and details are fetched
+ * The session identifies the user. The role and details are fetched
  * fresh on every request, so if an admin is demoted or an account is deleted
  * the change takes effect on their very next click, not at their next login.
  */
@@ -40,7 +40,7 @@ function current_user()
     // account. The "?" is a placeholder: the real id is sent separately in
     // execute(), so user input can never change the SQL itself (no SQL injection).
     $stmt = $pdo->prepare(
-        'SELECT u.user_id, u.creation_date, COALESCE(cr.username, ct.first_name) AS username, r.role_type,
+        'SELECT SHA2(cr.password_hash, 256) AS credential_version, u.user_id, u.creation_date, COALESCE(cr.username, ct.first_name) AS username, r.role_type,
                 ct.first_name, ct.last_name, ct.email, ct.phone,
                 ct.street_1, ct.street_2, ct.city, ct.state_code, ct.post_code
          FROM users u
@@ -55,7 +55,7 @@ function current_user()
     // The id in the session points to no account (it was deleted) or to an
     // unknown role: wipe the session so this browser is logged out, and give it
     // a brand-new session id.
-    if (!$user || !in_array($user['role_type'], ['admin', 'listener'], true)) {
+    if (!$user || ($_SESSION['credential_version'] ?? null) !== $user['credential_version'] || !in_array($user['role_type'], ['admin', 'listener'], true)) {
         $_SESSION = [];
         session_regenerate_id(true);
         return null;

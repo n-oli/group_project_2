@@ -42,6 +42,11 @@
                             <input type="hidden" name="song_id" value="<?= (int) $song['song_id'] ?>">
                             <input type="hidden" name="return" value="<?= escape($returnTo) ?>">
                             <input type="hidden" name="q" value="<?= escape($q ?? '') ?>">
+                            <input type="hidden" name="saved" value="<?= $isFavorite ? '0' : '1' ?>">
+                            <?php if (filter_input(INPUT_GET, 'track', FILTER_VALIDATE_INT)): ?>
+                                <input type="hidden" name="track" value="<?= (int) $song['song_id'] ?>">
+                            <?php endif; ?>
+                            <input type="hidden" name="page" value="<?= (int) ($page ?? 1) ?>">
                             <button type="submit" class="btn btn-sm btn-link p-0 fs-5"
                                     aria-pressed="<?= $isFavorite ? 'true' : 'false' ?>"
                                     aria-label="<?= $isFavorite ? 'Remove from favorites' : 'Add to favorites' ?>">

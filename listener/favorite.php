@@ -3,8 +3,7 @@
  * listener/favorite.php - adds a song to, or removes it from, the listener's
  * favorites. It has no page of its own: the heart buttons post here.
  *
- * - Pressing the heart on a song that is not a favorite adds it.
- * - Pressing it again removes it (a "toggle").
+ * The form sends its desired state so a retried request has the same effect.
  *
  * assets/favorites.js sends the form in the background and asks for JSON,
  * so the music keeps playing. Without JavaScript the form is sent normally
@@ -32,17 +31,26 @@ if (!$stmt->fetch()) {
     exit($wantsJson ? json_encode(['error' => 'Song not found.']) : 'Song not found');
 }
 
-// Toggle: try to remove it first. If nothing was removed, it was not a
-// favorite yet, so add it. (rowCount() = how many rows the DELETE removed.)
-$stmt = $pdo->prepare('DELETE FROM favorites WHERE user_id = ? AND song_id = ?');
-$stmt->execute([$user['user_id'], $songId]);
-$favorited = false;
-if ($stmt->rowCount() === 0) {
-    // INSERT IGNORE: if a double-click already added it, skip quietly instead
-    // of failing on the UNIQUE (user_id, song_id) rule.
-    $stmt = $pdo->prepare('INSERT IGNORE INTO favorites (user_id, song_id) VALUES (?, ?)');
-    $stmt->execute([$user['user_id'], $songId]);
-    $favorited = true;
+$saved = $_POST['saved'] ?? null;
+if (!in_array($saved, ['0', '1'], true)) {
+    http_response_code(400);
+    exit('Choose a favorite state.');
+}
+$favorited = $saved === '1';
+if ($favorited) {
+    $sql = 'INSERT INTO favorites (user_id, song_id) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE song_id = VALUES(song_id)';
+} else {
+    $sql = 'DELETE FROM favorites WHERE user_id = ? AND song_id = ?';
+}
+try {
+    $pdo->prepare($sql)->execute([$user['user_id'], $songId]);
+} catch (PDOException $e) {
+    if (($e->errorInfo[1] ?? null) !== 1452) {
+        throw $e;
+    }
+    http_response_code(404);
+    exit('Song no longer available.');
 }
 
 if ($wantsJson) {
@@ -53,8 +61,18 @@ if ($wantsJson) {
 
 // No JavaScript: go back to the page the heart was on. Only these two known
 // pages are allowed, so nobody can use this form to redirect to another site.
-if (($_POST['return'] ?? '') === 'favorites') {
-    redirect_to('listener/favorites.php');
+require_once dirname(__DIR__) . '/includes/song_search.php';
+$target = ($_POST['return'] ?? '') === 'favorites' ? 'favorites' : 'browse';
+$params = [];
+$q = song_search_term($_POST['q'] ?? '');
+if ($q !== '') {
+    $params['q'] = $q;
 }
-$q = trim($_POST['q'] ?? '');
-redirect_to('listener/browse.php' . ($q !== '' ? '?' . http_build_query(['q' => $q]) : ''));
+if (filter_input(INPUT_POST, 'track', FILTER_VALIDATE_INT) === $songId) {
+    $params['track'] = $songId;
+}
+$page = filter_var($_POST['page'] ?? 1, FILTER_VALIDATE_INT);
+if ($target === 'browse' && $page > 1) {
+    $params['page'] = $page;
+}
+redirect_to("listener/$target.php" . ($params ? '?' . http_build_query($params) : ''));
