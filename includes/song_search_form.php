@@ -13,4 +13,3 @@
     </div>
     <div id="song-matches" class="song-matches list-group shadow" aria-label="Matching songs" hidden></div>
 </form>
-<script defer src="<?= escape(app_url('assets/song_search.js')) ?>"></script>

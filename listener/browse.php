@@ -94,5 +94,4 @@ require dirname(__DIR__) . '/includes/header.php';
     <?php require dirname(__DIR__) . '/includes/song_table.php'; ?>
 <?php endif; ?>
 
-<?php require dirname(__DIR__) . '/includes/player.php'; ?>
 <?php require dirname(__DIR__) . '/includes/footer.php'; ?>

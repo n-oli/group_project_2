@@ -9,7 +9,7 @@
  * Include it on a page that has .play-btn buttons, just before footer.php.
  */
 ?>
-<div id="player" class="navbar fixed-bottom bg-body-tertiary border-top py-2">
+<div id="player" data-owner="<?= (int) $user['user_id'] ?>" data-preview="<?= PHP_SAPI === 'cli-server' ? 1 : 0 ?>" class="navbar fixed-bottom bg-body-tertiary border-top py-2">
     <div class="container d-flex flex-wrap align-items-center gap-3">
         <audio id="audio" preload="metadata"></audio>
 
@@ -46,4 +46,3 @@
         </div>
     </div>
 </div>
-<script src="<?= escape(app_url('assets/player.js')) ?>"></script>
