@@ -1,115 +1,127 @@
-// assets/player.js - connects the Bootstrap player bar to the hidden <audio> tag.
-// The <audio> tag does the playing; this script only tells it what to do
-// and keeps the buttons, sliders and text in step with it.
+const audio = document.getElementById('audio');
+const player = document.getElementById('player');
+const play = document.getElementById('btn-play');
+const prev = document.getElementById('btn-prev');
+const next = document.getElementById('btn-next');
+const seek = document.getElementById('seek');
+const volume = document.getElementById('volume');
+let queue = [];
+let current = -1;
+let dragging = false;
+let download;
+let localAudio;
 
-document.addEventListener('DOMContentLoaded', function () {
-    const audio    = document.getElementById('audio');
-    const playBtn  = document.getElementById('btn-play');
-    const prevBtn  = document.getElementById('btn-prev');
-    const nextBtn  = document.getElementById('btn-next');
-    const seek     = document.getElementById('seek');
-    const volume   = document.getElementById('volume');
-    const titleEl  = document.getElementById('player-title');
-    const artistEl = document.getElementById('player-artist');
-    const timeCur  = document.getElementById('time-current');
-    const timeTot  = document.getElementById('time-total');
-
-    // The queue is every Play button on the page, in order.
-    const queue = Array.from(document.querySelectorAll('.play-btn'));
-    let current = -1;       // index of the song in the queue; -1 = nothing loaded
-    let dragging = false;   // true while the user is dragging the seek bar
-
-    // 215 -> "3:35"
-    function formatTime(seconds) {
-        if (!isFinite(seconds)) return '0:00';
-        const s = Math.floor(seconds);
-        return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+function rows() { return Array.from(document.querySelectorAll('.play-btn')); }
+function timeLabel(seconds) {
+    const s = Number.isFinite(seconds) ? Math.floor(seconds) : 0;
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function syncPlayer() {
+    const track = queue[current];
+    const playing = !audio.paused;
+    const icon = active => '<i class="bi bi-' + (active ? 'pause' : 'play') + '-fill"></i>';
+    play.disabled = !track && !rows().length;
+    prev.disabled = current < 0 || (current === 0 && audio.currentTime <= 3);
+    next.disabled = current < 0 || current + 1 >= queue.length;
+    seek.disabled = !Number.isFinite(audio.duration) || audio.duration <= 0;
+    play.innerHTML = icon(playing);
+    play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    for (const row of rows()) {
+        const selected = row.dataset.src === track?.src && row.dataset.title === track.title;
+        row.closest('tr').classList.toggle('table-active', selected);
+        row.innerHTML = icon(selected && playing);
+        row.setAttribute('aria-label', (selected && playing ? 'Pause ' : 'Play ') + row.dataset.title);
     }
-
-    // Show a play or pause icon on the bar's button and on the current row's button.
-    function setIcons(playing) {
-        const icon = '<i class="bi ' + (playing ? 'bi-pause-fill' : 'bi-play-fill') + '"></i>';
-        playBtn.innerHTML = icon;
-        playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-        if (current >= 0) queue[current].innerHTML = icon;
-    }
-
-    // Load song number "index" from the queue and start playing it.
-    function playSong(index) {
-        if (index < 0 || index >= queue.length) return;
-
-        // Un-highlight the old row and reset its button icon
-        if (current >= 0) {
-            queue[current].closest('tr').classList.remove('table-active');
-            queue[current].innerHTML = '<i class="bi bi-play-fill"></i>';
+}
+function playAudio() {
+    audio.play().catch(error => {
+        if (error.name !== 'AbortError') document.getElementById('player-artist').textContent = 'Could not play this file.';
+    });
+}
+async function playSong(index) {
+    if (!queue[index]) return;
+    download?.abort();
+    const request = new AbortController();
+    download = request;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    dragging = false;
+    seek.value = 0;
+    seek.disabled = true;
+    document.getElementById('time-total').textContent = '0:00';
+    if (localAudio) URL.revokeObjectURL(localAudio);
+    localAudio = null;
+    current = index;
+    const track = queue[index];
+    document.getElementById('player-title').textContent = track.title;
+    document.getElementById('player-artist').textContent = track.artist;
+    try {
+        let src = track.src;
+        // PHP's preview server can serve a whole file without supporting byte-range seeks.
+        if (player.dataset.preview === '1') {
+            const response = await fetch(src, {signal: request.signal});
+            if (!response.ok) throw new Error();
+            const file = await response.blob();
+            if (request.signal.aborted) return;
+            localAudio = URL.createObjectURL(file);
+            src = localAudio;
         }
-
-        current = index;
-        const btn = queue[current];
-        btn.closest('tr').classList.add('table-active');
-
-        audio.src = btn.dataset.src;
-        titleEl.textContent = btn.dataset.title;
-        artistEl.textContent = btn.dataset.artist;
-        audio.play().catch(function () {});  // errors are handled by the 'error' event below
+        audio.src = src;
+        playAudio();
+    } catch {
+        if (!request.signal.aborted) document.getElementById('player-artist').textContent = 'Could not load this file.';
     }
-
-    function togglePlay() {
-        if (current === -1) {      // nothing loaded yet: start with the first song
-            playSong(0);
-        } else if (audio.paused) {
-            audio.play();
-        } else {
-            audio.pause();
-        }
-    }
-
-    // --- Buttons ---------------------------------------------------------
-    queue.forEach(function (btn, index) {
-        btn.addEventListener('click', function () {
-            if (index === current) togglePlay();   // same song: play/pause
-            else playSong(index);                  // different song: switch
-        });
-    });
-
-    playBtn.addEventListener('click', togglePlay);
-    nextBtn.addEventListener('click', function () { playSong(current + 1); });
-    prevBtn.addEventListener('click', function () {
-        // Like most players: more than 3 seconds in, "previous" restarts the song
-        if (audio.currentTime > 3) audio.currentTime = 0;
-        else playSong(current - 1);
-    });
-
-    // --- Sliders ---------------------------------------------------------
-    seek.addEventListener('input', function () {    // while dragging: only move the time label
-        dragging = true;
-        timeCur.textContent = formatTime(seek.value);
-    });
-    seek.addEventListener('change', function () {   // on release: jump there
-        audio.currentTime = seek.value;
-        dragging = false;
-    });
-    volume.addEventListener('input', function () {
-        audio.volume = volume.value;                 // 0 = silent, 1 = full
-    });
-
-    // --- Events from the <audio> tag -----------------------------------
-    audio.addEventListener('loadedmetadata', function () {  // length is now known
-        seek.max = Math.floor(audio.duration);
-        timeTot.textContent = formatTime(audio.duration);
-    });
-    audio.addEventListener('timeupdate', function () {      // fires several times a second
-        if (!dragging) seek.value = Math.floor(audio.currentTime);
-        if (!dragging) timeCur.textContent = formatTime(audio.currentTime);
-    });
-    audio.addEventListener('play',  function () { setIcons(true); });
-    audio.addEventListener('pause', function () { setIcons(false); });
-    audio.addEventListener('ended', function () {           // song finished: next one
-        setIcons(false);
-        playSong(current + 1);
-    });
-    audio.addEventListener('error', function () {
-        artistEl.textContent = 'Could not play this file.';
-        setIcons(false);
-    });
+    syncPlayer();
+}
+function useRow(button) {
+    const visible = rows();
+    const same = queue[current]?.src === button.dataset.src && queue[current]?.title === button.dataset.title;
+    queue = visible.map(row => ({...row.dataset}));
+    current = visible.indexOf(button);
+    if (same && !audio.paused) audio.pause();
+    else if (same && audio.currentSrc && !audio.error) playAudio();
+    else playSong(current);
+    syncPlayer();
+}
+document.addEventListener('click', event => {
+    const row = event.target.closest('.play-btn');
+    if (row) useRow(row);
 });
+play.onclick = () => {
+    if (current < 0) { if (rows().length) useRow(rows()[0]); }
+    else if (audio.error || !audio.currentSrc) playSong(current);
+    else if (audio.paused) playAudio();
+    else audio.pause();
+};
+prev.onclick = () => { if (audio.currentTime > 3) audio.currentTime = 0; else playSong(current - 1); };
+next.onclick = () => playSong(current + 1);
+seek.oninput = () => { dragging = true; document.getElementById('time-current').textContent = timeLabel(+seek.value); };
+seek.onchange = () => { dragging = false; if (!seek.disabled) audio.currentTime = +seek.value; };
+seek.onpointercancel = () => { dragging = false; };
+try {
+    const saved = localStorage.getItem('decibel-volume');
+    if (saved !== null && Number.isFinite(+saved) && +saved >= 0 && +saved <= 1) audio.volume = +saved;
+} catch {}
+volume.value = audio.volume;
+volume.oninput = () => {
+    audio.volume = +volume.value;
+    try { localStorage.setItem('decibel-volume', volume.value); } catch {}
+};
+audio.onloadedmetadata = () => {
+    seek.max = Number.isFinite(audio.duration) ? audio.duration : 0;
+    document.getElementById('time-total').textContent = timeLabel(audio.duration);
+    syncPlayer();
+};
+audio.ontimeupdate = () => {
+    prev.disabled = current < 0 || (current === 0 && audio.currentTime <= 3);
+    if (!dragging) {
+        seek.value = audio.currentTime;
+        document.getElementById('time-current').textContent = timeLabel(audio.currentTime);
+    }
+};
+audio.onplay = audio.onpause = syncPlayer;
+audio.onended = () => playSong(current + 1);
+audio.onerror = () => { document.getElementById('player-artist').textContent = 'Could not play this file.'; syncPlayer(); };
+document.addEventListener('librarychange', syncPlayer);
+syncPlayer();

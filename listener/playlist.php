@@ -144,5 +144,4 @@ require dirname(__DIR__) . '/includes/header.php';
     </div>
 </div>
 
-<?php require dirname(__DIR__) . '/includes/player.php'; ?>
 <?php require dirname(__DIR__) . '/includes/footer.php'; ?>
