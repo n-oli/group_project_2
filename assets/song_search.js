@@ -1,4 +1,19 @@
 function enableSongSearch() {
+    const filter = document.getElementById('find-track');
+    if (filter) {
+        const select = document.getElementById('song_id');
+        const [prompt, ...songs] = select.options;
+        filter.hidden = false;
+        filter.addEventListener('input', () => {
+            const query = filter.value.trim().toLocaleLowerCase();
+            const found = songs.filter(song =>
+                (song.textContent + ' ' + song.dataset.details).toLocaleLowerCase().includes(query));
+            prompt.textContent = found.length ? 'Choose a song' : 'No matching songs';
+            select.replaceChildren(prompt, ...found);
+            select.value = '';
+            select.size = query ? Math.min(6, found.length + 1) : 1;
+        });
+    }
     const searchForm = document.querySelector('form[data-suggestions]');
     if (!searchForm) return;
     const searchInput = searchForm.elements.q;
