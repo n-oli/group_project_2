@@ -9,7 +9,9 @@
  * Include it on a page that has .play-btn buttons, just before footer.php.
  */
 ?>
-<div id="player" class="navbar fixed-bottom bg-body-tertiary border-top py-2">
+<div id="player" class="navbar fixed-bottom bg-body-tertiary border-top py-2"
+     data-history-url="<?= escape(app_url('listener/record_play.php')) ?>"
+     data-csrf="<?= escape(csrf_token()) ?>">
     <div class="container d-flex flex-wrap align-items-center gap-3">
         <audio id="audio" preload="metadata"></audio>
 

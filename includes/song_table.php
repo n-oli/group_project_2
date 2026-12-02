@@ -24,6 +24,7 @@
                     <td>
                         <?php // The data- attributes tell assets/player.js what to play. ?>
                         <button type="button" class="btn btn-sm btn-success play-btn"
+                                data-song-id="<?= (int) $song['song_id'] ?>"
                                 data-src="<?= escape(app_url($song['audio_file'])) ?>"
                                 data-title="<?= escape($song['song_title']) ?>"
                                 data-artist="<?= escape($song['artist_name']) ?>"

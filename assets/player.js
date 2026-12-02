@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const queue = Array.from(document.querySelectorAll('.play-btn'));
     let current = -1;       // index of the song in the queue; -1 = nothing loaded
     let dragging = false;   // true while the user is dragging the seek bar
+    let recorded = false;   // true once this play is saved in the listening history
 
     // 215 -> "3:35"
     function formatTime(seconds) {
@@ -48,10 +49,27 @@ document.addEventListener('DOMContentLoaded', function () {
         const btn = queue[current];
         btn.closest('tr').classList.add('table-active');
 
+        recorded = false;       // new song: its play is not saved yet
         audio.src = btn.dataset.src;
         titleEl.textContent = btn.dataset.title;
         artistEl.textContent = btn.dataset.artist;
         audio.play().catch(function () {});  // errors are handled by the 'error' event below
+    }
+
+    // Save this play in the listening history (listener/record_play.php).
+    // "recorded" makes sure pausing and resuming does not count as another play.
+    function recordPlay() {
+        if (recorded || current === -1) return;
+        recorded = true;
+        const player = document.getElementById('player');
+        fetch(player.dataset.historyUrl, {
+            method: 'POST',
+            body: new URLSearchParams({
+                csrf_token: player.dataset.csrf,
+                song_id: queue[current].dataset.songId
+            }),
+            keepalive: true         // still finishes if they leave the page right away
+        }).catch(function () {});   // a failed save must never interrupt the music
     }
 
     function togglePlay() {
@@ -104,8 +122,10 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     audio.addEventListener('play',  function () { setIcons(true); });
     audio.addEventListener('pause', function () { setIcons(false); });
+    audio.addEventListener('playing', recordPlay);          // sound has really started
     audio.addEventListener('ended', function () {           // song finished: next one
         setIcons(false);
+        recorded = false;                                   // playing it again is a new play
         playSong(current + 1);
     });
     audio.addEventListener('error', function () {
