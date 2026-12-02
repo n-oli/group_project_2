@@ -4,7 +4,10 @@ $user = require_user('listener');
 require_once dirname(__DIR__) . '/includes/db.php';
 
 $playlistId = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-$playlistQuery = $pdo->prepare('SELECT playlist_id, playlist_name FROM playlists WHERE playlist_id = ? AND user_id = ?');
+$playlistQuery = $pdo->prepare('SELECT playlist_id, playlist_name,
+    (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.playlist_id) AS tracks,
+    (SELECT COALESCE(SUM(s.song_duration), 0) FROM playlist_songs ps JOIN songs s ON s.song_id = ps.song_id
+     WHERE ps.playlist_id = playlists.playlist_id) AS seconds FROM playlists WHERE playlist_id = ? AND user_id = ?');
 $playlistQuery->execute([$playlistId ?: 0, $user['user_id']]);
 $playlist = $playlistQuery->fetch();
 if (!$playlist) {
@@ -31,8 +34,10 @@ $songQuery->execute($params);
 $songs = $songQuery->fetchAll();
 
 $availableQuery = $pdo->prepare(
-    'SELECT s.song_id, s.song_title, a.artist_name
+    'SELECT s.song_id, s.song_title, a.artist_name, al.album_name, g.genre_name
      FROM songs s
+     LEFT JOIN albums al ON al.album_id = s.album_id
+     LEFT JOIN genres g ON g.genre_id = s.genre_id
      JOIN artists a ON a.artist_id = s.artist_id
      LEFT JOIN playlist_songs ps ON ps.playlist_id = ? AND ps.song_id = s.song_id
      WHERE s.audio_file IS NOT NULL AND ps.song_id IS NULL
@@ -46,8 +51,11 @@ require dirname(__DIR__) . '/includes/header.php';
 ?>
 <p><a href="<?= escape(app_url('listener/playlists.php')) ?>">&larr; My Playlists</a></p>
 <h1 class="h2 mb-4"><?= escape($playlist['playlist_name']) ?></h1>
+<p><?= (int) $playlist['tracks'] ?> <?= (int) $playlist['tracks'] === 1 ? 'track' : 'tracks' ?> &middot; <?= sprintf('%d:%02d', intdiv($playlist['seconds'], 60), $playlist['seconds'] % 60) ?> total<?php if ($q !== ''): ?> &middot; <?= count($songs) ?> shown<?php endif; ?></p>
 
+<?php if ($playlist['tracks']): ?>
 <?php $searchPage = 'listener/playlist.php'; require dirname(__DIR__) . '/includes/song_search_form.php'; ?>
+<?php endif; ?>
 <?php if (!$songs && $q !== ''): ?>
     <p class="alert alert-info">No songs match “<?= escape($q) ?>”.</p>
 <?php elseif (!$songs): ?>
@@ -101,10 +109,13 @@ require dirname(__DIR__) . '/includes/header.php';
         <input type="hidden" name="playlist_id" value="<?= (int) $playlistId ?>">
         <div class="col-sm-8 col-md-6">
             <label for="song_id" class="form-label">Add a song</label>
+            <input type="search" id="find-track" class="form-control mb-2" hidden
+                   aria-label="Find a song to add" aria-controls="song_id"
+                   placeholder="Search by title, artist, album or genre">
             <select class="form-select" id="song_id" name="song_id" required>
                 <option value="">Choose a song</option>
                 <?php foreach ($available as $song): ?>
-                    <option value="<?= (int) $song['song_id'] ?>"><?= escape($song['artist_name'] . ' — ' . $song['song_title']) ?></option>
+                    <option data-details="<?= escape(($song['album_name'] ?? '') . ' ' . ($song['genre_name'] ?? '')) ?>" value="<?= (int) $song['song_id'] ?>"><?= escape($song['artist_name'] . ' — ' . $song['song_title']) ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
@@ -140,5 +151,4 @@ require dirname(__DIR__) . '/includes/header.php';
     </div>
 </div>
 
-<?php require dirname(__DIR__) . '/includes/player.php'; ?>
 <?php require dirname(__DIR__) . '/includes/footer.php'; ?>

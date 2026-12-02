@@ -59,4 +59,3 @@
         </tbody>
     </table>
 </div>
-<script src="<?= escape(app_url('assets/favorites.js')) ?>"></script>

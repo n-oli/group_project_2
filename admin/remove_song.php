@@ -56,6 +56,7 @@ if ($deleting) {
             error_log('Decibel could not clean up removed audio at ' . $staged);
             exit('Song removed. The server administrator must finish cleaning up the audio file.');
         }
+        $_SESSION['notice'] = 'Song removed.';
         redirect_to('admin/songs.php');
     }
 }

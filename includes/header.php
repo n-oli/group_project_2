@@ -20,6 +20,13 @@
 // Shared page top: Bootstrap CSS + navbar.
 // Callers set $pageTitle and, when signed in, $user (from current_user() or require_user()).
 require_once __DIR__ . '/app.php';
+function nav_attributes($route)
+{
+    $current = $_SERVER['SCRIPT_NAME'];
+    $active = $current === app_url($route)
+        || ($route === 'listener/playlists.php' && $current === app_url('listener/playlist.php'));
+    return $active ? 'class="nav-link active" aria-current="page"' : 'class="nav-link"';
+}
 ?>
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
@@ -59,13 +66,13 @@ require_once __DIR__ . '/app.php';
             <?php // Left side: links only logged-in users see. Dashboard goes to the admin or listener home depending on role. ?>
             <ul class="navbar-nav me-auto">
                 <?php if (!empty($user)): ?>
-                    <li class="nav-item"><a class="nav-link" href="<?= escape(app_url(dashboard_path($user['role_type']))) ?>">Dashboard</a></li>
+                    <li class="nav-item"><a <?= nav_attributes(dashboard_path($user['role_type'])) ?> href="<?= escape(app_url(dashboard_path($user['role_type']))) ?>">Dashboard</a></li>
                     <?php if ($user['role_type'] === 'listener'): ?>
-                        <li class="nav-item"><a class="nav-link" href="<?= escape(app_url('listener/playlists.php')) ?>">Playlists</a></li>
-                        <li class="nav-item"><a class="nav-link" href="<?= escape(app_url('listener/browse.php')) ?>">Browse</a></li>
-                        <li class="nav-item"><a class="nav-link" href="<?= escape(app_url('listener/favorites.php')) ?>">Favorites</a></li>
+                        <li class="nav-item"><a <?= nav_attributes('listener/playlists.php') ?> href="<?= escape(app_url('listener/playlists.php')) ?>">Playlists</a></li>
+                        <li class="nav-item"><a <?= nav_attributes('listener/browse.php') ?> href="<?= escape(app_url('listener/browse.php')) ?>">Browse</a></li>
+                        <li class="nav-item"><a <?= nav_attributes('listener/favorites.php') ?> href="<?= escape(app_url('listener/favorites.php')) ?>">Favorites</a></li>
                     <?php endif; ?>
-                    <li class="nav-item"><a class="nav-link" href="<?= escape(app_url('profile.php')) ?>">My account</a></li>
+                    <li class="nav-item"><a <?= nav_attributes('profile.php') ?> href="<?= escape(app_url('profile.php')) ?>">My account</a></li>
                 <?php endif; ?>
             </ul>
             <?php // Right side: greeting + logout for logged-in users, otherwise log in / sign up. ?>
@@ -87,7 +94,7 @@ require_once __DIR__ . '/app.php';
                         </form>
                     </li>
                 <?php else: ?>
-                    <li class="nav-item"><a class="nav-link" href="<?= escape(app_url('login.php')) ?>">Log in</a></li>
+                    <li class="nav-item"><a <?= nav_attributes('login.php') ?> href="<?= escape(app_url('login.php')) ?>">Log in</a></li>
                     <li class="nav-item"><a class="btn btn-success btn-sm ms-md-2" href="<?= escape(app_url('register.php')) ?>">Create account</a></li>
                 <?php endif; ?>
             </ul>
@@ -97,3 +104,7 @@ require_once __DIR__ . '/app.php';
 
 <?php // Everything a page prints goes inside <main>. footer.php closes it. ?>
 <main class="container py-4 flex-grow-1">
+<?php if (isset($_SESSION['notice'])): ?>
+    <p class="alert alert-success" role="status"><?= escape($_SESSION['notice']) ?></p>
+    <?php unset($_SESSION['notice']); ?>
+<?php endif; ?>
