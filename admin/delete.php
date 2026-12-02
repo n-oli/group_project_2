@@ -54,7 +54,14 @@ if ($type === 'album') {
             . $album['song_count'] . ' song(s). Delete them or move them to another album first.');
     }
 
-    $pdo->prepare('DELETE FROM albums WHERE album_id = ?')->execute([$id]);
+    try {
+        $pdo->prepare('DELETE FROM albums WHERE album_id = ?')->execute([$id]);
+    } catch (PDOException $error) {
+        if (($error->errorInfo[1] ?? null) != 1451) {
+            throw $error;
+        }
+        back_to_manage('albums', 'warning', 'The catalog changed. Review the linked entries before deleting.');
+    }
     delete_upload($album['cover_art']);
     back_to_manage('albums', 'success', 'Deleted "' . $album['album_name'] . '".');
 }
@@ -77,7 +84,14 @@ if ($type === 'artist') {
             . $artist['album_count'] . ' album(s) and ' . $artist['song_count'] . ' song(s). Delete those first.');
     }
 
-    $pdo->prepare('DELETE FROM artists WHERE artist_id = ?')->execute([$id]);
+    try {
+        $pdo->prepare('DELETE FROM artists WHERE artist_id = ?')->execute([$id]);
+    } catch (PDOException $error) {
+        if (($error->errorInfo[1] ?? null) != 1451) {
+            throw $error;
+        }
+        back_to_manage('artists', 'warning', 'The catalog changed. Review the linked entries before deleting.');
+    }
     delete_upload($artist['profile_image']);
     back_to_manage('artists', 'success', 'Deleted "' . $artist['artist_name'] . '".');
 }

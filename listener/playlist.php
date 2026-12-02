@@ -4,7 +4,10 @@ $user = require_user('listener');
 require_once dirname(__DIR__) . '/includes/db.php';
 
 $playlistId = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-$playlistQuery = $pdo->prepare('SELECT playlist_id, playlist_name FROM playlists WHERE playlist_id = ? AND user_id = ?');
+$playlistQuery = $pdo->prepare('SELECT playlist_id, playlist_name,
+    (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id = playlists.playlist_id) AS tracks,
+    (SELECT COALESCE(SUM(s.song_duration), 0) FROM playlist_songs ps JOIN songs s ON s.song_id = ps.song_id
+     WHERE ps.playlist_id = playlists.playlist_id) AS seconds FROM playlists WHERE playlist_id = ? AND user_id = ?');
 $playlistQuery->execute([$playlistId ?: 0, $user['user_id']]);
 $playlist = $playlistQuery->fetch();
 if (!$playlist) {
@@ -46,6 +49,7 @@ require dirname(__DIR__) . '/includes/header.php';
 ?>
 <p><a href="<?= escape(app_url('listener/playlists.php')) ?>">&larr; My Playlists</a></p>
 <h1 class="h2 mb-4"><?= escape($playlist['playlist_name']) ?></h1>
+<p><?= (int) $playlist['tracks'] ?> <?= (int) $playlist['tracks'] === 1 ? 'track' : 'tracks' ?> &middot; <?= sprintf('%d:%02d', intdiv($playlist['seconds'], 60), $playlist['seconds'] % 60) ?> total<?php if ($q !== ''): ?> &middot; <?= count($songs) ?> shown<?php endif; ?></p>
 
 <?php $searchPage = 'listener/playlist.php'; require dirname(__DIR__) . '/includes/song_search_form.php'; ?>
 <?php if (!$songs && $q !== ''): ?>

@@ -125,6 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !valid_csrf_token()) {
                     genre_id = ?, release_date = ?, song_duration = ? WHERE song_id = ?');
                 $stmt->execute($values);
                 $pdo->commit();
+                $_SESSION['notice'] = 'Song details saved.';
                 redirect_to('admin/songs.php');
             }
             $audioPath = save_audio('audio_file', 'songs');

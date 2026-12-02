@@ -30,13 +30,19 @@ $dbPassword = getenv('MUSIC_DB_PASSWORD') !== false ? getenv('MUSIC_DB_PASSWORD'
 
 // charset=utf8mb4 lets us store any character, including emoji and accents.
 // The three options are explained on each line.
-$pdo = new PDO(
-    "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4",
-    $dbUser,
-    $dbPassword,
-    [
-        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION, // throw on SQL errors
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,       // rows as ['column' => value]
-        PDO::ATTR_EMULATE_PREPARES   => false,                  // real prepared statements
-    ]
-);
+try {
+    $pdo = new PDO(
+        "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4",
+        $dbUser,
+        $dbPassword,
+        [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION, // throw on SQL errors
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,       // rows as ['column' => value]
+            PDO::ATTR_EMULATE_PREPARES   => false,                  // real prepared statements
+        ]
+    );
+} catch (PDOException $error) {
+    error_log('Database connection failed: ' . $error->getCode());
+    http_response_code(503);
+    exit('The music database is unavailable. Please try again after the database service is ready.');
+}
