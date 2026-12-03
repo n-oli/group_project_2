@@ -1,5 +1,20 @@
 # Music Player
 
+## Bonus features
+
+- **Search**: search songs by title, artist, album or genre on the Browse page,
+  with live suggestions while you type and your recent searches. Favorites,
+  playlists and the admin pages have their own search box too.
+- **Dark / light mode**: the moon/sun button in the navbar switches the theme.
+  The choice is remembered for the next visit (`assets/theme.js`).
+- **Accessibility**: icon buttons have screen-reader labels (`aria-label`),
+  success and error messages are announced, form fields have labels, and
+  everything works with the keyboard.
+- **Rollback**: actions that change several tables at once (sign-up, removing a
+  song, password reset, deleting an account, first Google sign-in) run in a
+  transaction. If one step fails, `$pdo->rollBack()` undoes all of them.
+- **Documented README**: this file covers setup, features, tests and the file map.
+
 ## Run locally with XAMPP
 
 Start Apache and MySQL/MariaDB in XAMPP. Put this repository in `htdocs/decibel`
@@ -43,7 +58,9 @@ The dashboard layout, account information, and admin directory are adapted from
 Joshua Connor's CSC235 classroom login example. The application keeps Kofi's PDO
 queries, password hashing, registration transaction, and music-player schema.
 `csc235_login/` remains a separate reference and is not required to run the app.
-Password recovery is not implemented yet.
+Password recovery: `forgot_password.php` emails a one-time link that works for
+30 minutes. XAMPP has no mail server by default, so the email is only delivered
+once PHP is set up to send mail.
 
 ### Managing the catalog (admin)
 
@@ -99,7 +116,7 @@ index.php, welcome.php     Entry points; forward you to the right dashboard
 login.php, register.php    Log-in and sign-up forms
 logout.php                 Ends the session (POST only)
 profile.php                "My account" page
-listener/index.php         Listener home page (the player will go here)
+listener/index.php         Listener home page
 listener/browse.php        Browse page to see the available music and play
 admin/index.php            Admin dashboard: counts, latest songs, all users
 admin/add_*.php            Admin forms to add an artist, album, or song; with ?id= they edit one
@@ -115,8 +132,12 @@ includes/header.php        Top of every page (Bootstrap + navbar)
 includes/footer.php        Bottom of every page
 includes/errors.php        Red box listing a form's $errors
 includes/upload.php        save_image(), save_audio() for uploads; delete_upload() removes old files
+includes/song_search.php   Search used by Browse, favorites, playlists and admin pages
+song_suggestions.php       Live search suggestions (returns JSON)
 assets/style.css           Small custom styles on top of Bootstrap
 assets/player.js           JavaScript to control the browser playback engine and handle the event from the player.php
+assets/song_search.js      Shows live suggestions under the search box
+assets/theme.js            Dark/light mode button
 sql/schema.sql             Creates the database
 tests/auth_flow.php        Automatic test of login, playlists, uploads and admin edit/delete
 ```
